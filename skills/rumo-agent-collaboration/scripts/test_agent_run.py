@@ -1220,9 +1220,12 @@ class InteractiveTest(Harness):
 
     def test_open_validates_report_and_markers_together(self) -> None:
         self.write_adapter(self.interactive_adapter())
+        existing = self.cwd / "old-report.md"
+        existing.write_text("Old report\nDONE\n", encoding="utf-8")
         for options, error in ((("--marker", "DONE"), "--marker requires --report"),
                                (("--report", str(self.cwd / "report.md")), "--report requires --marker"),
-                               (("--report", "report.md", "--marker", "DONE"), "--report must be an absolute path")):
+                               (("--report", "report.md", "--marker", "DONE"), "--report must be an absolute path"),
+                               (("--report", str(existing), "--marker", "DONE"), "--report path already exists")):
             with self.subTest(options=options):
                 result = self.run_script("open", "inter", "--cwd", str(self.cwd), "--prompt-file", str(self.prompt),
                                          "--access", "read-only", "--executable", str(self.fake),
@@ -1287,8 +1290,7 @@ class InteractiveTest(Harness):
 
     def test_open_ignores_reports_without_a_new_exact_final_marker(self) -> None:
         self.write_adapter(self.interactive_adapter())
-        cases = (("ok", b"DONE\nMore text\n"), ("ok", b"prefix DONE\n"), ("stale", b"DONE\n"),
-                 ("ok", b"\xff\nDONE\n"), ("ok", None))
+        cases = (("ok", b"DONE\nMore text\n"), ("ok", b"prefix DONE\n"), ("stale", b"DONE\n"), ("ok", None))
         for index, (mode, content) in enumerate(cases):
             with self.subTest(mode=mode, content=content):
                 report = self.cwd / f"report-{index}.md"
@@ -1305,6 +1307,82 @@ class InteractiveTest(Harness):
                 turn = self.meta(Path(info["run_dir"]))["turns"][0]
                 self.assertNotIn("reported_at", turn)
                 self.assertNotIn("reported_marker", turn)
+
+    def test_open_accepts_a_bom_or_undecodable_bytes_before_the_marker(self) -> None:
+        self.write_adapter(self.interactive_adapter())
+        for index, content in enumerate((b"\xef\xbb\xbfDONE\n", b"\xff\nDONE\n")):
+            with self.subTest(content=content):
+                report = self.cwd / f"decoded-{index}.md"
+                args = self.open_args()
+                args.report, args.marker = str(report), ["DONE"]
+                self.environment = {**self.env("claude", "ok"), "FAKE_CLI": "claude",
+                                    "FAKE_REPORT": str(report), "FAKE_REPORT_HEX": content.hex()}
+                out = io.StringIO()
+                with patch.dict(os.environ, self.environment), patch.object(agent_run, "open_window", side_effect=self.run_host), \
+                        contextlib.redirect_stdout(out):
+                    self.assertEqual(agent_run.cmd_open(args), 0)
+                turn = self.meta(Path(json.loads(out.getvalue())["run_dir"]))["turns"][0]
+                self.assertEqual(turn.get("reported_marker"), "DONE")
+
+    def test_host_keeps_polling_after_a_failed_delivery_write(self) -> None:
+        self.write_adapter(self.interactive_adapter())
+        report = self.cwd / "retry-report.md"
+        args = self.open_args()
+        args.report, args.marker = str(report), ["DONE"]
+        opened = {"opened": True, "via": "test", "reason": None}
+        with patch.dict(os.environ, {**self.env("claude"), "FAKE_CLI": "claude"}), \
+                patch.object(agent_run, "open_window", return_value=opened), \
+                patch.object(agent_run, "DETACH_WAIT", 0), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(agent_run.cmd_open(args), 2)
+        run_dir = self.only_run()
+        real_write, failures = agent_run.write_json, []
+
+        def flaky_write(path, data):
+            # Fail only the first write that records delivery.
+            if not failures and data["turns"][0].get("reported_at"):
+                failures.append(path)
+                raise OSError("sharing violation")
+            real_write(path, data)
+
+        class Cli:
+            pid, timeouts = 1, 0
+
+            def wait(self, timeout=None):
+                if timeout is None:
+                    return 0
+                if self.timeouts == 0:
+                    report.write_text("Report\nDONE\n", encoding="utf-8")
+                self.timeouts += 1
+                if self.timeouts > 3:
+                    return 0
+                raise subprocess.TimeoutExpired("cli", timeout)
+
+        with patch.object(agent_run, "write_json", side_effect=flaky_write), patch.object(agent_run, "on_window_close"), \
+                patch.object(agent_run.signal, "signal"), patch.object(agent_run.subprocess, "Popen", return_value=Cli()), \
+                patch.object(agent_run.sys.stdin, "isatty", return_value=False), contextlib.redirect_stdout(io.StringIO()):
+            agent_run.cmd_host(argparse.Namespace(run_id=run_dir.name, runs_dir=str(self.runs)))
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(self.meta(run_dir)["turns"][0].get("reported_marker"), "DONE")
+
+    def test_open_exit_code_matches_the_printed_state(self) -> None:
+        # The CLI may exit between the launch poll and the printed summary.
+        self.write_adapter(self.interactive_adapter())
+        real_summary = agent_run.summary
+
+        def launch(argv: list[str], cwd: str, title: str) -> dict:
+            agent_run.update_turn(self.only_run(), 1, state="interactive")
+            return {"opened": True, "via": "test", "reason": None}
+
+        def summary_after_exit(run_dir, **kwargs):
+            agent_run.update_turn(run_dir, 1, state="closed", exit_code=4, ended_at=agent_run.now())
+            return real_summary(run_dir, **kwargs)
+
+        out = io.StringIO()
+        with patch.dict(os.environ, {**self.env("claude"), "FAKE_CLI": "claude"}), \
+                patch.object(agent_run, "open_window", side_effect=launch), \
+                patch.object(agent_run, "summary", side_effect=summary_after_exit), contextlib.redirect_stdout(out):
+            code = agent_run.cmd_open(self.open_args())
+        self.assertEqual((json.loads(out.getvalue())["state"], code), ("closed", 1))
 
     def test_a_failed_delivery_write_does_not_stop_the_host(self) -> None:
         # The host must keep following the CLI even when the record cannot be updated.

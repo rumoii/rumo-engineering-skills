@@ -15,6 +15,7 @@
   - `rumo-handoff` 的 `session_digest.py`：项目范围包括同一仓库的所有 worktree，排除 bare 和 prunable 条目；`list` 默认隐藏 headless 会话，它们不占 `--limit`，加 `--include-headless` 才显示；读取 Codex 的 `compacted` 记录，以 commentary 消息结束的 Codex 回合标为 `agent (commentary)`。SKILL.md 写明本机 Codex 的压缩摘要是加密的，读不出来。
   - `rumo-handoff` 的正文：状态卡和交接文档用同一条放置规则，照工作区约定放；没有约定时问一次并沿用，默认不进产品源码树。接手核对仓库时，装了 `rumo-agent-collaboration` 就跑 `agent_run.py runs --active`，按 `status` 里的 `cwd` 找出本仓库及其 worktree 里仍在跑的派活，当作未完成的工作。Starling 里收尾要删 worktree 或分支，先等 `starling ask` 的回答。交接文档的决定一节写明每条由谁定：用户，或者 agent，后者在用户确认前标为未确认。
   - `session_digest.py` 改用 `realpath` 比对会话目录和项目根目录。此前只用 `abspath`，cwd 以 8.3 短路径（如 Windows CI 的 `RUNNER~1`）、junction 或 symlink 记录时，和 `git worktree list` 给出的长路径对不上，同仓库其他 worktree 的会话会漏掉，`auxiliary (windows-latest)` 因此失败。路径解析不了、或 Claude 记录里的 cwd 不是字符串时，这条会话不归任何项目。Claude 会话仍只按目录名查找，不打开别的项目的文件；只在别名路径下记录、当前目录和 git 又都报不出这个别名的 Claude 会话找不到。别名事后改指别处时，旧会话会算给新目标，和普通路径删掉重建时一样。`show` 先比对会话 ID，再解析 cwd。
+  - 评审后的小修：`open --report` 拒绝已存在的报告路径，因为一份以暗号结尾的旧报告只要被接收方改动一下就会被当成本轮已交付；读报告时容忍 BOM 和无法解码的字节；记录交付写入失败时，窗口进程继续轮询，不再直接转去等 CLI 退出、从此不再记录交付；`open` 的退出码按打印出来的状态计算。external-cli.md 写明 `wait` 返回 0 只表示收到了暗号，要看 `reported_marker` 区分完成和中止；`open` 示例的访问档位改为 `<level>`。`rumo-handoff`：`status` 显示已交付、并已记录验收的派活，不算未完成的工作；Codex 的压缩摘要通常加密，明文的会显示出来。
   - 新的授权句和防夸大的句子钉在 `test_skill_rules.py` 里。`open --report` 只用假 CLI 测过，没有在真实的交互 CLI 窗口里跑过；最后一轮修复（prunable 条目、绝对路径、写入失败、`runs` 的 `cwd`）没有再经独立评审。
 
 ## 1.2.0 - 2026-11-26

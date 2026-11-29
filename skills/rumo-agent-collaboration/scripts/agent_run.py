@@ -1652,6 +1652,9 @@ def cmd_open(args: argparse.Namespace) -> int:
     # The receiver runs in --cwd, so a relative path could name a different file for each side.
     if report_path is not None and not Path(report_path).is_absolute():
         raise Refused("--report must be an absolute path")
+    # An old report already ending in a marker would count as delivered as soon as the receiver touches it.
+    if report_path is not None and Path(report_path).exists():
+        raise Refused("--report path already exists; give this run a new report path")
     report_fields = {"report": str(Path(report_path).resolve()), "markers": markers} if report_path is not None else {}
     require_process_identity()
     entry = get_adapter(args.cli, args.runs_dir)
@@ -1703,6 +1706,7 @@ def cmd_open(args: argparse.Namespace) -> int:
         time.sleep(0.2)
     info = {**summary(run_dir), "window": window,
             "wait": [sys.executable, str(Path(__file__).resolve()), "wait", run_id, "--runs-dir", str(run_dir.parent)]}
+    state = info["state"]
     if state == "created":
         info["problem"] = "the window opened but its host did not start; check the window"
     print(json.dumps(info, ensure_ascii=False, indent=2))
@@ -1746,7 +1750,7 @@ def delivered_marker(path: Path, started: float, markers: list[str]) -> str | No
     try:
         if not path.is_file():
             return None
-        with path.open(encoding="utf-8") as handle:
+        with path.open(encoding="utf-8-sig", errors="replace") as handle:
             if os.fstat(handle.fileno()).st_mtime <= started:
                 return None
             last = next((line.strip() for line in reversed(handle.read().splitlines()) if line.strip()), "")
@@ -1755,7 +1759,8 @@ def delivered_marker(path: Path, started: float, markers: list[str]) -> str | No
     return last if last and last in markers else None
 
 
-def record_delivery(run_dir: Path, number: int, marker: str) -> None:
+def record_delivery(run_dir: Path, number: int, marker: str) -> bool:
+    """Whether the record is settled (delivery written, or the turn no longer needs it); False means retry."""
     # A failed update must not end the host: it still has to record the CLI's exit.
     try:
         with record_lock(run_dir):
@@ -1765,7 +1770,8 @@ def record_delivery(run_dir: Path, number: int, marker: str) -> None:
                 active.update(reported_at=datetime.now(timezone.utc).isoformat(), reported_marker=marker)
                 write_json(run_dir / "meta.json", current)
     except (Refused, OSError):
-        pass
+        return False
+    return True
 
 
 def cmd_host(args: argparse.Namespace) -> int:
@@ -1811,8 +1817,8 @@ def cmd_host(args: argparse.Namespace) -> int:
                     exit_code = cli.wait(timeout=1)
                 except subprocess.TimeoutExpired:
                     exit_code = None
-                if marker := delivered_marker(report_path, started.timestamp(), turn["markers"]):
-                    record_delivery(run_dir, number, marker)
+                marker = delivered_marker(report_path, started.timestamp(), turn["markers"])
+                if marker and record_delivery(run_dir, number, marker):
                     if exit_code is None:
                         exit_code = cli.wait()
                     break
