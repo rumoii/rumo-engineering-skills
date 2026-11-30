@@ -87,6 +87,8 @@ def load_config() -> Path:
         raise RuntimeError(f"日报配置损坏，未写入任何文件: {exc}") from exc
     if not report_dir.is_absolute():
         raise RuntimeError("日报目录必须是绝对路径")
+    if not report_dir.is_dir():
+        raise RuntimeError(f"日报目录不存在，未写入任何文件（{report_dir}）")
     return report_dir
 
 

@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from profile_config import read_profiles_repo
+from verify_profile import _secret_value_errors
 
 
 SECTIONS = ("project", "frontend", "backend", "runtime", "data", "documents")
@@ -69,6 +70,15 @@ def read_object(path: Path) -> dict[str, object]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path}: top-level JSON value must be an object")
+    return data
+
+
+def read_resolved_object(path: Path) -> dict[str, object]:
+    data = read_object(path)
+    errors: list[str] = []
+    _secret_value_errors(data, "", path, errors)
+    if errors:
+        raise ValueError("\n".join(errors))
     return data
 
 
@@ -134,7 +144,7 @@ def resolve(args: argparse.Namespace) -> dict[str, object]:
     project_path = profile / "project.json"
     if not project_path.is_file():
         raise FileNotFoundError(f"Required profile file not found: {project_path}")
-    project = read_object(project_path)
+    project = read_resolved_object(project_path)
     if project.get("id") != profile.name:
         raise ValueError("project.json id must match the profile directory name")
 
@@ -150,12 +160,12 @@ def resolve(args: argparse.Namespace) -> dict[str, object]:
     }
     if args.section:
         section_path = profile / f"{args.section}.json"
-        result[args.section] = read_object(section_path) if section_path.is_file() else {}
+        result[args.section] = read_resolved_object(section_path) if section_path.is_file() else {}
     else:
         for section in SECTIONS[1:]:
             section_path = profile / f"{section}.json"
             if section_path.is_file():
-                result[section] = read_object(section_path)
+                result[section] = read_resolved_object(section_path)
     return result
 
 

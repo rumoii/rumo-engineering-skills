@@ -148,6 +148,14 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(code, orca_wait.EXIT_DONE)
         self.assertIn("marker 'X: STOPPED'", line)
 
+    def test_longest_marker_wins_on_the_last_matching_line(self) -> None:
+        for last in ("NOT DONE", "DONE"):
+            with self.subTest(last=last):
+                orca = Orca([screen("│ NOT DONE │", f"│ {last} │")], states=[ps("done")])
+                code, line = self.run_wait(orca, marker=["DONE", "NOT DONE"])
+                self.assertEqual(code, orca_wait.EXIT_DONE)
+                self.assertIn(f"marker {last!r}", line)
+
     def test_marker_above_the_cli_footer_is_done(self) -> None:
         # Claude Code draws a timing line, a recap, the input box, and a status line under the last message.
         self.write_report(time.time() + 5)

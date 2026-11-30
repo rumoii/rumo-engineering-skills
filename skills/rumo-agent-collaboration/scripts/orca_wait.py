@@ -151,7 +151,8 @@ def finished(screen: str, report: Path | None, markers: list[str] | None, since:
         return None
     # A marker higher up can be an earlier round's, an echoed message, or a printed brief.
     bottom = [line for line in screen.splitlines() if line.strip()][-MARKER_LINES:]
-    shown = next((m for line in reversed(bottom) for m in markers if m in line), None) if markers else None
+    longest_first = sorted(markers or [], key=len, reverse=True)
+    shown = next((m for line in reversed(bottom) for m in longest_first if m in line), None)
     if markers and shown is None:
         return None
     try:

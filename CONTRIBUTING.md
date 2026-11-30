@@ -82,6 +82,9 @@ skill's `description`, run the affected trigger cases (see
 one real client: Claude through `claude plugin eval`, or Codex through
 `scripts/run_codex_trigger.py`. Wording, typo, and link fixes do not need it,
 and neither every client nor the full suite is required.
+Codex trigger checks inherit `~/.codex/AGENTS.md`, so when it contains an
+always-on routing table the results measure the description and user baseline
+together and cannot isolate the description's effect.
 
 Rules in a skill body are judged in real development: the maintainer's
 feedback and `rumo-reflect` sessions show where a rule misfires. The Claude

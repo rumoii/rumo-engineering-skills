@@ -77,6 +77,40 @@ class ProjectProfileResolverTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["profile_id"], "matched")
 
+    def test_rejects_plaintext_in_project_and_sections_without_printing_values(self) -> None:
+        marker = "synthetic-profile-value"
+        for section in ("project", "runtime"):
+            profile = self.add_profile(section, "unrelated")
+            path = profile / f"{section}.json"
+            path.write_text(
+                json.dumps({"id": profile.name, "services": [{"api_token": marker}]}),
+                encoding="utf-8",
+            )
+            for arguments in ((), ("--section", "runtime")):
+                with self.subTest(section=section, arguments=arguments):
+                    result = self.run_resolver("--profile", profile.name, *arguments)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(str(path), result.stderr)
+                    self.assertIn("api_token", result.stderr)
+                    self.assertNotIn(marker, result.stdout + result.stderr)
+
+    def test_selected_section_resolves_with_unrelated_plaintext_fields(self) -> None:
+        project = self.root / "matched-repository"
+        project.mkdir()
+        self.write_project("other", {"match": {"repository_names": ["other"]}, "token": "unused"})
+        profile = self.add_profile("matched", project.name)
+        runtime = {"api_token_env": "EXAMPLE_TOKEN"}
+        (profile / "runtime.json").write_text(json.dumps(runtime), encoding="utf-8")
+        (profile / "data.json").write_text(json.dumps({"token": "unused"}), encoding="utf-8")
+
+        result = self.run_resolver("--cwd", str(project), "--section", "runtime")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["runtime"], runtime)
+        self.assertNotIn("data", payload)
+
     def test_rejects_ambiguous_match(self) -> None:
         project = self.root / "ambiguous-repository"
         project.mkdir()

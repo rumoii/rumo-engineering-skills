@@ -63,6 +63,15 @@ class DailyReportScriptTest(unittest.TestCase):
         self.assertTrue((self.reports / "2026-08-28-日报.txt").exists())
         self.assertFalse((self.reports / "2026-08-27-日报.txt").exists())
 
+    def test_append_stops_when_the_configured_directory_is_missing(self) -> None:
+        self.reports.rename(self.reports.with_name("moved-reports"))
+
+        with self.assertRaisesRegex(RuntimeError, "目录不存在.*未写入"):
+            self.append(["完成了当天工作。"], "thread-a", "2026-08-27")
+
+        self.assertFalse(self.reports.exists())
+        self.assertFalse(daily_report.state_path().exists())
+
     def test_same_text_is_allowed_on_another_date(self) -> None:
         item = "推进了例行检查工作，目前已完成当天检查。"
         self.append([item], "thread-a", "2026-08-27")

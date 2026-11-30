@@ -296,6 +296,18 @@ class SessionDigestTest(unittest.TestCase):
         self.assertEqual([(row["id"], row["headless"]) for row in included],
                          [("headless-claude", True), ("dddd4444", True), ("cccc3333", False)])
 
+    def test_unfiltered_limit_includes_active_session_with_older_mtime(self) -> None:
+        directory = self.codex_home / "sessions"
+        for name, stamp in (("active", "2026-10-21T03:00:00Z"), ("closed", "2026-10-21T02:00:00Z")):
+            write_jsonl(directory / f"{name}.jsonl", [
+                {"type": "session_meta", "payload": {"id": name, "cwd": str(self.project), "source": "cli"}},
+                codex_message("user", f"Work in {name}.", stamp),
+            ])
+        older = datetime(2026, 10, 21, 1, tzinfo=timezone.utc).timestamp()
+        os.utime(directory / "active.jsonl", (older, older))
+
+        self.assertEqual([row["id"] for row in self.listing_with("--limit", "1")], ["active"])
+
     def test_show_finds_a_headless_session_by_id(self) -> None:
         self.seed_codex()
         shown = self.run_digest("show", "dddd4444")
@@ -426,6 +438,14 @@ class SessionDigestTest(unittest.TestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn("truncated: true", listed.stderr)
         self.assertNotIn("Other project private text", listed.stdout + listed.stderr)
+        write_jsonl(day / "rollout-recent.jsonl", [
+            {"type": "session_meta", "payload": {"id": "recent", "cwd": str(self.project), "source": "cli"}},
+            codex_message("user", "Recent project work.", "2026-10-22T09:00:00Z"),
+        ])
+        enough = self.run_digest("list", "--limit", "1")
+        self.assertEqual(enough.returncode, 0, enough.stderr)
+        self.assertEqual(len(json.loads(enough.stdout)), 1)
+        self.assertNotIn("truncated", enough.stderr)
 
     def listing_with(self, *args: str) -> list[dict]:
         result = self.run_digest("list", *args)

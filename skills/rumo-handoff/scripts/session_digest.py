@@ -132,8 +132,7 @@ def codex_headless(meta: dict) -> bool:
     return meta.get("source") == "exec" or "exec" in str(meta.get("originator", ""))
 
 
-def codex_files(roots: set[str], prefix: str | None = None, needed: int | None = None, *,
-                include_headless: bool = True) -> tuple[list[Path], bool]:
+def codex_files(roots: set[str], prefix: str | None = None, *, include_headless: bool = True) -> tuple[list[Path], bool]:
     sessions = home("CODEX_HOME", ".codex") / "sessions"
     if not sessions.is_dir():
         return [], False
@@ -160,8 +159,6 @@ def codex_files(roots: set[str], prefix: str | None = None, needed: int | None =
         if not include_headless and codex_headless(payload):
             continue
         files.append(path)
-        if needed is not None and len(files) >= needed:
-            break
     return files, truncated
 
 
@@ -365,13 +362,12 @@ def parse_kimi(path: Path) -> dict:
     return session
 
 
-def sessions(cwd: Path, prefix: str | None = None, needed: int | None = None, *,
-             include_headless: bool = True) -> tuple[list[dict], bool]:
+def sessions(cwd: Path, prefix: str | None = None, *, include_headless: bool = True) -> tuple[list[dict], bool]:
     paths = project_roots(cwd)
     roots = {norm(path) for path in paths} - {None}
     claude_roots = roots | {absolute_path(path) for path in paths}
     found = []
-    codex, truncated = codex_files(roots, prefix, needed, include_headless=include_headless)
+    codex, truncated = codex_files(roots, prefix, include_headless=include_headless)
     kimi = kimi_files(roots, prefix)
     for files, parse in ((claude_files(claude_roots), parse_claude), (codex, parse_codex), (kimi, parse_kimi)):
         for path in files:
@@ -422,11 +418,10 @@ def cmd_list(args: argparse.Namespace) -> int:
         pattern = re.compile(args.grep, re.IGNORECASE) if args.grep else None
     except re.error as exc:
         raise DigestError(f"invalid --grep pattern {args.grep!r}: {exc}") from exc
-    filtered = pattern is not None or args.since is not None
     rows = []
-    # A filter may reject the newest sessions, so stopping the scan at --limit matches would miss older ones.
-    found, truncated = sessions(Path(args.cwd), needed=None if filtered else args.limit,
-                                include_headless=args.include_headless)
+    # Apply --limit after sorting and filtering. An active file's mtime can lag its last entry,
+    # and a filter can exclude the newest sessions.
+    found, truncated = sessions(Path(args.cwd), include_headless=args.include_headless)
     if args.since is not None:
         cutoff = datetime.now(timezone.utc) - timedelta(days=args.since)
         found = [session for session in found if datetime.fromisoformat(session["updated"]) >= cutoff]
@@ -444,7 +439,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             row.update(matched=len(hits), match=hits[0])
         rows.append(row)
     print(json.dumps(rows, ensure_ascii=False, indent=2))
-    if truncated:
+    if truncated and len(rows) < args.limit:
         print(f"truncated: true; scanned at most {CODEX_SCAN_LIMIT} recent Codex sessions without finding enough from this project", file=sys.stderr)
     return 0
 

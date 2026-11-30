@@ -16,6 +16,14 @@ SH = shutil.which("sh")
 BASELINE_START = "<!-- rumo-engineering-skills:baseline:start -->"
 
 
+class InstallShellModeTests(unittest.TestCase):
+    def test_installer_is_executable_in_git(self) -> None:
+        entry = subprocess.check_output(
+            ["git", "ls-files", "-s", "install.sh"], cwd=REPO_ROOT, text=True
+        )
+        self.assertTrue(entry.startswith("100755 "), entry)
+
+
 @unittest.skipUnless(SH and os.name != "nt", "POSIX sh is not available on this host")
 class InstallShellTests(unittest.TestCase):
     def run_installer(
@@ -606,6 +614,19 @@ class InstallShellExtrasTests(unittest.TestCase):
             self.assertIn(f"Missing value for {option}", result.stderr)
             for home in self.homes.values():
                 self.assertFalse(home.exists())
+
+    def test_uninstall_rejects_dry_run_as_a_home_value(self) -> None:
+        for home in self.homes.values():
+            for name in CORE_SKILLS:
+                self.create_link(home / "skills" / name, self.repo / "skills" / name)
+
+        result = self.run_installer("--uninstall", "--codex-home", "--dry-run")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Missing value for --codex-home; nothing was changed.", result.stderr)
+        for client in self.homes:
+            for name in CORE_SKILLS:
+                self.assert_links_to(client, name, "skills")
 
     def test_unknown_extra_fails_before_pull(self) -> None:
         (self.repo / ".git").mkdir()

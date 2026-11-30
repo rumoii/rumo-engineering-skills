@@ -59,7 +59,11 @@ usage() {
 }
 
 need_value() {
-  [ "$#" -ge 2 ] || { printf 'Missing value for %s; nothing was changed.\n' "$1" >&2; usage >&2; exit 1; }
+  if [ "$#" -lt 2 ] || [ "${2#--}" != "$2" ]; then
+    printf 'Missing value for %s; nothing was changed.\n' "$1" >&2
+    usage >&2
+    exit 1
+  fi
 }
 
 while [ "$#" -gt 0 ]; do

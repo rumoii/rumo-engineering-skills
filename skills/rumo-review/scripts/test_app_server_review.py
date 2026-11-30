@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
+import os
+import subprocess
 import tempfile
 import queue
 import sys
@@ -172,6 +175,39 @@ class BlockingVerdictTest(unittest.TestCase):
 
 
 class LaneLaunchTest(unittest.TestCase):
+    def test_gbk_console_preserves_the_complete_review(self) -> None:
+        review = "- [P1] Missing 🧭 heading.\n  Restore the heading."
+        item = {"id": "item-1", "type": "exitedReviewMode", "review": review}
+        replies = {
+            "initialize": {},
+            "thread/start": {"thread": {"id": "thread-1"}},
+            "review/start": {"turn": {"id": "review-turn"}},
+            "thread/read": thread_response(turn("review-turn", "completed", [item])),
+            "thread/archive": {},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            launcher = Path(directory) / "fake_server.py"
+            launcher.write_text(
+                "import json, sys\n"
+                f"replies = {replies!r}\n"
+                "for line in sys.stdin:\n"
+                "    request = json.loads(line)\n"
+                "    if 'id' in request:\n"
+                "        reply = replies[request['method']]\n"
+                "        print(json.dumps({'id': request['id'], 'result': reply}), flush=True)\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_PATH), "--executable", str(launcher),
+                 "--target", "custom", "--instructions", "Check 🧭 headings.", "--json"],
+                cwd=directory, env={**os.environ, "PYTHONIOENCODING": "gbk"},
+                capture_output=True, encoding="utf-8", timeout=15,
+            )
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["review"], review)
+        self.assertIn("Check 🧭 headings.", result.stderr)
+
     def invoke(self, extra: list[str]):
         proc = Mock()
         client = Mock()
