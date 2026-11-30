@@ -91,7 +91,7 @@ class ProjectProfileResolverTests(unittest.TestCase):
                     result = self.run_resolver("--profile", profile.name, *arguments)
                     self.assertEqual(result.returncode, 2)
                     self.assertEqual(result.stdout, "")
-                    self.assertIn(str(path), result.stderr)
+                    self.assertIn(str(path.resolve()), result.stderr)
                     self.assertIn("api_token", result.stderr)
                     self.assertNotIn(marker, result.stdout + result.stderr)
 
