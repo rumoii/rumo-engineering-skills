@@ -13,12 +13,13 @@ IMPORTANT: Before non-trivial engineering work, such as a feature, bug fix, refa
 | Unclear goal, scope, or risky decision | rumo-clarify |
 | Agreed multi-step work | rumo-plan |
 | Defect or unexplained behavior | rumo-debug, then a failing test before the fix |
+| Planning, writing, or assessing tests for a behavior change | rumo-test |
 | Before saying done, committing, or pushing | rumo-verify |
-| A review, or another model's opinion | rumo-review |
+| Code review or implementation audit, including review by another model | rumo-review |
 | Commit, push, or pull request, only when asked | rumo-git-commit |
 | Database writes; deleting files; remote hosts | rumo-database-change-safety; rumo-filesystem-safety; rumo-remote-ops |
 | Interfaces other programs read; background work | rumo-interface; rumo-lifecycle-safety |
-| Handing work to another agent or model | rumo-agent-collaboration |
+| Delegating work such as research, design, or open-ended evaluation to another agent or model | rumo-agent-collaboration |
 | Wrapping up, resuming, or handing off work | rumo-handoff |
 | How or why this repository's code works | rumo-explain |
 | Technical comparisons or feasibility research | rumo-research |

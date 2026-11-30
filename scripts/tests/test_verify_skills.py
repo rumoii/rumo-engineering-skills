@@ -384,6 +384,32 @@ class VerifySkillsTest(unittest.TestCase):
         self.add_extra()
         self.assertEqual(validate_repository(self.repo_root), [])
 
+    def test_cross_skill_reference_rejects_missing_script(self) -> None:
+        extra = self.add_extra()
+        (extra / "guide.md").write_text(
+            "Run `../rumo-example/scripts/missing.py`.\n", encoding="utf-8"
+        )
+        self.assert_error_contains("guide.md:1: missing cross-skill target: ../rumo-example/scripts/missing.py")
+
+    def test_cross_skill_reference_rejects_default_dependency_on_extra(self) -> None:
+        scripts = self.add_extra() / "scripts"
+        scripts.mkdir()
+        (scripts / "tool.py").touch()
+        self.append_to_skill("Run ../rumo-optional/scripts/tool.py.\n")
+        self.assert_error_contains("default skills must not reference optional extras: ../rumo-optional/scripts/tool.py")
+
+    def test_cross_skill_reference_resolves_installed_sibling_from_nested_guide(self) -> None:
+        extra = self.add_extra()
+        guide = extra / "references" / "usage.md"
+        guide.parent.mkdir()
+        scripts = self.repo_root / "skills/rumo-example/scripts"
+        (scripts / "helpers").mkdir(parents=True)
+        (scripts / "helpers/run.py").touch()
+        guide.write_text("See ../rumo-example/scripts/ and run `../rumo-example/scripts/helpers/run.py`.\n", encoding="utf-8")
+        self.assertEqual(validate_repository(self.repo_root), [])
+        guide.write_text("See ../rumo-example/scripts/helpers/run.py/ for tools.\n", encoding="utf-8")
+        self.assert_error_contains("missing cross-skill target: ../rumo-example/scripts/helpers/run.py/")
+
     def test_rejects_extra_missing_from_inventory(self) -> None:
         self.add_extra()
         (self.repo_root / "README.md").write_text(

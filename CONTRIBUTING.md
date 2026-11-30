@@ -13,10 +13,13 @@ product, repository layout, host, or deployment environment.
 - Do not commit credentials, private keys, certificates, customer data, or
   internal infrastructure details.
 - Add or update focused tests when changing scripts or deterministic rules.
-- When a skill gains a rule whose loss would let an agent overstep its
-  authority or overclaim a result, pin it in `scripts/tests/test_skill_rules.py`:
-  in `RULES` when it lives in `SKILL.md`, in `REFERENCE_RULES` when it lives in
-  a file under `references/`.
+- Leave new rules unpinned by default. Pin wording only when losing it could
+  permit an irreversible or unauthorized action, such as writing a persistent
+  database, deleting files, committing, pushing, deploying, changing a remote
+  host, exposing credentials, discarding someone else's work, exceeding an
+  approved undo, or launching another agent without a request.
+- Judge workflow steps, phrasing, formatting, and question counts through
+  actual use and `rumo-reflect`.
 - Preserve unrelated files and avoid generated dependencies such as
   `node_modules`.
 

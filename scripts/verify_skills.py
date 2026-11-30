@@ -32,6 +32,9 @@ MAX_DESCRIPTION_LENGTH = 1024
 MAX_DESCRIPTION_WORDS = 100
 BACKTICK_SPAN_RE = re.compile(r"`([^`\n]+)`")
 SCRIPT_PATH_RE = re.compile(r"(?<![\w./-])scripts/[\w./-]*\w")
+CROSS_SKILL_SCRIPT_RE = re.compile(
+    r"(?<![\w./-])\.\./(rumo-[a-z0-9-]+)/(scripts/[\w./-]*)"
+)
 MAX_DEFAULT_SKILL_LINES = 150
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 FORBIDDEN_TERMS_ENV = "RUMO_FORBIDDEN_TERMS_FILE"
@@ -233,18 +236,30 @@ def validate_markdown_links(repo_root: Path, markdown_files: list[Path], errors:
                 )
 
 
-def validate_script_references(skill_dir: Path, errors: list[str]) -> None:
-    """Check that `scripts/...` paths in a skill's Markdown exist in that skill.
-
-    Installed skills resolve bundled scripts from their own directory, so a
-    path that exists only elsewhere in this repository breaks after install.
-    """
+def validate_script_references(skill_dir: Path, skills_by_name: dict[str, Path], errors: list[str]) -> None:
+    """Resolve script paths from the skill directory in the installed layout."""
     for path in iter_skill_markdown(skill_dir):
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeError):
             continue
         for number, line in enumerate(lines, 1):
+            for match in CROSS_SKILL_SCRIPT_RE.finditer(line):
+                name, script = match.groups()
+                # Plain prose may end the path with a sentence-ending period.
+                script = script.rstrip(".")
+                reference = f"../{name}/{script}"
+                owner = skills_by_name.get(name)
+                if owner and skill_dir.parent.name == "skills" and owner.parent.name == "extras":
+                    errors.append(f"{path}:{number}: default skills must not reference optional extras: {reference}")
+                    continue
+                if owner:
+                    target = owner / script
+                    if _is_within(target, owner / "scripts") and (
+                        target.is_dir() if script.endswith("/") else target.is_file()
+                    ):
+                        continue
+                errors.append(f"{path}:{number}: missing cross-skill target: {reference}")
             for span in BACKTICK_SPAN_RE.findall(line):
                 for script in SCRIPT_PATH_RE.findall(span):
                     if not (skill_dir / script).exists():
@@ -333,6 +348,7 @@ def validate_repository(
         skill_names.add(skill_dir.name)
     core_names = {path.name for path in skill_dirs if path.parent == skills_root}
     extra_names = skill_names - core_names
+    skills_by_name = {path.name: path for path in skill_dirs}
     candidate_files, tracked_files = repository_files(repo_root)
     for skill_dir in skill_dirs:
         skill_name = skill_dir.name
@@ -383,7 +399,7 @@ def validate_repository(
             errors.append(
                 f"{skill_path}: description must contain at most {MAX_DESCRIPTION_WORDS} words"
             )
-        validate_script_references(skill_dir, errors)
+        validate_script_references(skill_dir, skills_by_name, errors)
 
         manual_in_frontmatter = frontmatter.get("disable-model-invocation", "").lower() == "true"
         manual_in_metadata = False

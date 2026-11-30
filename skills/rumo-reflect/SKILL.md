@@ -28,7 +28,7 @@ Propose the first location that can hold the fix:
 
 1. Remove the cause with structure, so the mistake can no longer be made: delete the outdated pattern an agent would copy, merge lists that must be kept in sync by hand into one source, or make the parser or validator reject the wrong form outright.
 2. An automatic check the repository already runs: a validator, lint rule, script, test, or hook. Its error names the fix. When the pattern is already common in existing code, fail only when a change adds more. An allowed exception sits on the offending line with a reason, an expiry date, and the approving person.
-3. A pinned rule test, when the repository keeps one for skill text.
+3. A sentence pin only when losing the rule could permit irreversible or unauthorized action. Leave new rules unpinned by default and assess routine instructions through actual use and reflection.
 4. Skill text: the `description` when triggering failed, the body when a step was skipped or unclear.
 5. Project instructions (`AGENTS.md`, `CLAUDE.md`) or the client's memory, for facts about one project or user.
 
