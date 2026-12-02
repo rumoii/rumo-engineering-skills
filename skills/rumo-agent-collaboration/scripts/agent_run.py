@@ -428,12 +428,18 @@ def render(adapter: dict, kind: str, access: str, cwd: str, model: str | None, s
     return argv
 
 
+def cli_environment(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    env = {**os.environ, **(overrides or {})}
+    env.pop("STARLING_TOOL_TOKEN", None)
+    return env
+
+
 def child_environment(adapter: dict, access: str, cwd: str) -> dict[str, str]:
     overrides = {**adapter.get("env", {}), **adapter.get("access_env", {}).get(access, {})}
     if os.name == "nt":
         overrides = {key.upper(): value for key, value in overrides.items()}
     # Some CLIs, such as OpenCode, take their project directory from PWD rather than the process directory.
-    return {**os.environ, **overrides, "PWD": cwd}
+    return cli_environment({**overrides, "PWD": cwd})
 
 
 # --- Output parsing ---------------------------------------------------------
@@ -933,10 +939,11 @@ def summary(run_dir: Path, *, turn: dict | None = None) -> dict:
 
 def check(entry: dict, exe: list[str]) -> dict:
     adapter = entry["adapter"]
-    version = subprocess.run([*exe, "--version"], capture_output=True, timeout=60)
+    env = cli_environment()
+    version = subprocess.run([*exe, "--version"], capture_output=True, timeout=60, env=env)
     missing, failed_help = [], []
     for item in adapter["help"]:
-        out = subprocess.run([*exe, *item["args"]], capture_output=True, timeout=60)
+        out = subprocess.run([*exe, *item["args"]], capture_output=True, timeout=60, env=env)
         text = (out.stdout + out.stderr).decode("utf-8", errors="replace")
         if out.returncode:
             failed_help.append({"args": item["args"], "exit_code": out.returncode})

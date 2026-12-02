@@ -69,12 +69,13 @@ class SessionDigestTest(unittest.TestCase):
         self.kimi_home = root / "kimi home"
         self.env = {**os.environ, "CLAUDE_CONFIG_DIR": str(self.claude_home), "CODEX_HOME": str(self.codex_home),
                     "KIMI_CODE_HOME": str(self.kimi_home)}
+        self.env.pop("RUMO_HANDOFF_CLAUDE_DIRS", None)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def claude_dir(self, project: Path) -> Path:
-        return self.claude_home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(project))
+    def claude_dir(self, project: Path, config_root: Path | None = None) -> Path:
+        return (config_root or self.claude_home) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(project))
 
     def run_digest(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), "--cwd", str(self.project), *args],
@@ -191,6 +192,45 @@ class SessionDigestTest(unittest.TestCase):
         self.assertEqual(by_id["session_gggg7777"]["user_turns"], 3)
         self.assertEqual(by_id["aaaa1111"]["first_user"], "Add a CSV export.")
         self.assertEqual(by_id["aaaa1111"]["last_user"], "Now write the docs.")
+
+    def test_additional_claude_root_lists_and_shows_only_project_sessions(self) -> None:
+        self.seed_claude()
+        extra = self.claude_home.with_name("extra claude")
+        for project, session_id in ((self.project, "extra-session"), (self.other, "other-session")):
+            write_jsonl(self.claude_dir(project, extra) / f"{session_id}.jsonl", [
+                claude_line("user", f"Work on {session_id}.", "2026-10-22T01:00:00Z", str(project)),
+            ])
+        self.assertEqual([row["id"] for row in self.listing()], ["aaaa1111"])
+        self.env["RUMO_HANDOFF_CLAUDE_DIRS"] = os.pathsep.join(map(str, (extra, self.claude_home, extra)))
+        self.assertEqual([row["id"] for row in self.listing()], ["extra-session", "aaaa1111"])
+        shown = self.run_digest("show", "extra-session")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("user: Work on extra-session.", shown.stdout)
+
+    def test_config_roots_sharing_claude_projects_list_each_session_once(self) -> None:
+        self.seed_claude()
+        alias = self.claude_home.with_name("linked claude")
+        alias.mkdir()
+        if os.name == "nt":
+            from _winapi import CreateJunction
+
+            CreateJunction(str(self.claude_home / "projects"), str(alias / "projects"))
+        else:
+            (alias / "projects").symlink_to(self.claude_home / "projects", target_is_directory=True)
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.claude_home.with_name("empty primary"))
+        self.env["RUMO_HANDOFF_CLAUDE_DIRS"] = os.pathsep.join(map(str, (self.claude_home, alias)))
+        self.assertEqual([row["id"] for row in self.listing()], ["aaaa1111"])
+
+    def test_show_rejects_the_same_claude_session_id_in_distinct_roots(self) -> None:
+        self.seed_claude()
+        extra = self.claude_home.with_name("extra claude")
+        write_jsonl(self.claude_dir(self.project, extra) / "aaaa1111.jsonl", [
+            claude_line("user", "Another session.", "2026-10-22T01:00:00Z", str(self.project)),
+        ])
+        self.env["RUMO_HANDOFF_CLAUDE_DIRS"] = str(extra)
+        shown = self.run_digest("show", "aaaa1111")
+        self.assertEqual(shown.returncode, 2, shown.stdout)
+        self.assertIn("2 sessions of this project match", shown.stderr)
 
     def test_lists_and_shows_sessions_from_sibling_worktrees_only(self) -> None:
         sibling = self.project.with_name("sibling 工作树")

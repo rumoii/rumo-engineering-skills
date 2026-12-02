@@ -134,12 +134,6 @@
     "error": [
       {
         "match": {
-          "type": "error"
-        },
-        "field": "message"
-      },
-      {
-        "match": {
           "type": "turn.failed"
         },
         "field": [

@@ -117,14 +117,17 @@ def decision_text(tool: object, result: str) -> str:
 
 
 def claude_files(roots: set[str]) -> list[Path]:
-    projects = home("CLAUDE_CONFIG_DIR", ".claude") / "projects"
-    if not projects.is_dir():
-        return []
+    config_roots = [home("CLAUDE_CONFIG_DIR", ".claude")]
+    extra_roots = os.environ.get("RUMO_HANDOFF_CLAUDE_DIRS", "").split(os.pathsep)
+    config_roots.extend(Path(path) for path in extra_roots if path)
+    project_dirs = (root / "projects" for root in config_roots)
+    unique_dirs = dict.fromkeys(path.resolve() for path in project_dirs if path.is_dir())
     wanted = {re.sub(r"[^A-Za-z0-9]", "-", root).lower() for root in roots}
     files = []
-    for directory in projects.iterdir():
-        if directory.name.lower() in wanted and directory.is_dir():
-            files += [path for path in directory.glob("*.jsonl") if path.is_file()]
+    for projects in unique_dirs:
+        for directory in projects.iterdir():
+            if directory.name.lower() in wanted and directory.is_dir():
+                files += [path for path in directory.glob("*.jsonl") if path.is_file()]
     return files
 
 

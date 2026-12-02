@@ -90,6 +90,7 @@ class DailyReportScriptTest(unittest.TestCase):
         replacement = Path(self.temp.name) / "replacement"
         with self.assertRaisesRegex(RuntimeError, "--replace"):
             daily_report.configure(str(replacement))
+        self.assertFalse(replacement.exists())
         with redirect_stdout(io.StringIO()):
             daily_report.configure(str(replacement), replace=True)
         configured = json.loads(daily_report.config_path().read_text(encoding="utf-8"))

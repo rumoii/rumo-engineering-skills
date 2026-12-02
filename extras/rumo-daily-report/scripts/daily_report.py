@@ -154,7 +154,6 @@ def configure(report_dir: str, replace: bool = False) -> int:
     target = Path(report_dir).expanduser()
     if not target.is_absolute():
         raise RuntimeError("日报目录必须是绝对路径")
-    target.mkdir(parents=True, exist_ok=True)
     current = None
     if config_path().exists():
         try:
@@ -163,6 +162,7 @@ def configure(report_dir: str, replace: bool = False) -> int:
             raise RuntimeError(f"日报配置损坏，未修改配置: {exc}") from exc
     if current is not None and current.resolve() != target.resolve() and not replace:
         raise RuntimeError("已存在固定日报目录；只有用户明确要求更换时才可使用 --replace")
+    target.mkdir(parents=True, exist_ok=True)
     atomic_write(config_path(), json.dumps({"report_dir": str(target.resolve())}, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"report_dir": str(target.resolve())}, ensure_ascii=False))
     return 0

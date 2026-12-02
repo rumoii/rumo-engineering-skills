@@ -5,6 +5,12 @@
 ## Unreleased
 
 - 常驻基线不再按行数豁免：只有低风险小改不用加载技能，风险关卡判为高的改动哪怕一行也要加载；一件活匹配几行就加载几个技能，表里没列的技能按 description 发现。
+- Codex adapter 在重连后收到最终答复且回合完成时保留成功结果，`turn.failed` 仍报告终止错误。
+- `agent_run.py` 在 CLI 预检和正式启动时从子进程环境中移除 `STARLING_TOOL_TOKEN`，父进程保留该变量。
+- 外部 CLI 转交要求接收方确认任务书并说明下一步，使用 `open` 时用户可以转述窗口里的确认。
+- `rumo-daily-report` 拒绝更换日报目录时不再留下空目录，显式使用 `--replace` 后才创建新目录。
+- 并发 `record` 测试先收回全部 8 个子进程再检查结果，首个失败也能保留原始报错。
+- `session_digest.py` 支持通过 `RUMO_HANDOFF_CLAUDE_DIRS` 添加 Claude 配置根，共用的 `projects/` 只扫描一次，独立根中重名的会话仍由 `show` 报歧义。
 - `install.sh` 可直接执行，卸载命令缺少选项值时会在移除链接前报错。Profile 解析会拦截误填的明文凭据。评审脚本用 UTF-8 输出，Orca 在同一行优先识别最长暗号，交接会话列表按最近活动截取结果，日报目录消失时停止写入。评测从 `command` 字段识别测试命令，并校验从 `docs/INDEX.md` 到交接文件的相对路径。贡献指南说明了用户级路由表对 Codex 触发验收的影响。
 - `rumo-agent-collaboration` 的 adapters.md：agy 条目补充条款边界。Antigravity 2026-11-30 修订的条款第 6 条和 FAQ 允许别的 harness 调用未修改的 `agy`（含 headless `agy -p`），禁止把 Antigravity 的额度或 OAuth token 等凭据拿到第三方软件里用、把 `agy` 当外部 agent 循环或推理后端的裸模型代理、改动或绕过它的运行时、多人共享额度。agy 仍不进 adapter，原因只剩没有可靠的只读边界。
 - 常驻基线区分代码评审和委托其他模型做调研、设计或开放式评估，并为行为改动的测试加了入口。接续工作时，已记录的决定统一按 `rumo-handoff` 处理。技能规则默认可同义改写，只固定防止不可逆操作或越权的关键句。仓库校验会报出跨技能脚本路径失效和默认技能依赖可选扩展的位置。

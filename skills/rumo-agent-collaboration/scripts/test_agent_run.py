@@ -407,6 +407,16 @@ class ParserFixtureTest(unittest.TestCase):
             with self.subTest(cli=cli, fixture=fixture):
                 self.assertEqual(agent_run.parse_output(BUNDLED[cli], self.events(fixture), "", preassigned), expected)
 
+    def test_codex_completed_turn_after_reconnect_keeps_final_answer(self) -> None:
+        events = [
+            {"type": "error", "message": "Reconnecting to the stream"},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "final answer"}},
+            {"type": "turn.completed"},
+        ]
+        parsed = agent_run.parse_output(BUNDLED["codex"], events, "", None)
+        self.assertEqual(parsed["final"], "final answer")
+        self.assertIsNone(parsed["error"])
+
     def test_grok_unauthenticated_run_reports_the_error(self) -> None:
         parsed = agent_run.parse_output(BUNDLED["grok"], self.events("grok-error.jsonl"), "", "pre")
         self.assertIsNone(parsed["final"])
@@ -508,8 +518,8 @@ class RunTest(Harness):
             [sys.executable, str(SCRIPT), "record", info["run_id"], "--outcome", "note", "--note", str(n),
              "--runs-dir", str(self.runs)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ) for n in range(8)]
-        for child in children:
-            out, err = child.communicate(timeout=30)
+        results = [child.communicate(timeout=30) for child in children]
+        for child, (out, err) in zip(children, results):
             self.assertEqual(child.returncode, 0, err.decode("utf-8", "replace"))
             self.assertIn("outcomes", json.loads(out))
         self.assertEqual({n["note"] for n in self.meta(self.only_run())["outcomes"]}, {str(n) for n in range(8)})
@@ -1475,6 +1485,27 @@ class UserAdapterTest(Harness):
         "session": {"source": "none"},
         "output": {"format": "text"},
     }
+
+    def test_preflight_and_run_omit_the_starling_token(self) -> None:
+        self.write_adapter({**self.PLAIN, "env": {"STARLING_TOOL_TOKEN": "adapter-fixture", "FAKE_SETTING": "adapter"}})
+        self.fake.write_text(textwrap.dedent('''
+            import os, sys
+            with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
+                print(sys.argv[1], "STARLING_TOOL_TOKEN" in os.environ, os.environ["FAKE_SETTING"], file=log)
+            print("--print" if "--help" in sys.argv else "ok")
+        '''), encoding="utf-8")
+        env = {**self.env("text"), "STARLING_TOOL_TOKEN": "parent-fixture", "FAKE_SETTING": "parent"}
+        with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            code = agent_run.main(["start", "plain-cli", "--cwd", str(self.cwd), "--access", "read-only",
+                                   "--prompt-file", str(self.prompt), "--executable", str(self.fake),
+                                   "--runs-dir", str(self.runs), "--no-window"])
+            self.assertEqual(code, 0, err.getvalue())
+            self.assertEqual(os.environ.get("STARLING_TOOL_TOKEN"), "parent-fixture")
+            self.assertEqual(os.environ["FAKE_SETTING"], "parent")
+        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), [
+            "--version False parent", "--help False parent", "-p False adapter",
+        ])
 
     def test_a_user_adapter_adds_a_cli_without_code_changes(self) -> None:
         self.write_adapter(self.PLAIN)
