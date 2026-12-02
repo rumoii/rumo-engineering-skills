@@ -5,11 +5,11 @@ Clients load a skill only when its description matches the request, so small edi
 ```markdown
 ## Engineering baseline (rumo skills)
 
-IMPORTANT: Before non-trivial engineering work, such as a feature, bug fix, refactor, debugging, or any multi-step code change, find its row below and load that skill first. General questions and one-line edits need no skill. A subagent dispatched for a specific task follows its brief instead of this routing.
+IMPORTANT: Before non-trivial engineering work, such as a feature, bug fix, refactor, debugging, or any multi-step code change, find the rows below that match and load each of those skills first. General questions and small low-risk edits, such as a typo or a wording fix, need no skill; an edit the risk gate below rates high is never small, even at one line. Skills not listed here are found by their descriptions. A subagent dispatched for a specific task follows its brief instead of this routing.
 
 | When | Load |
 | --- | --- |
-| Any code change beyond a one-line edit | rumo-coding-guidelines |
+| Any code change beyond a small low-risk edit | rumo-coding-guidelines |
 | Unclear goal, scope, or risky decision | rumo-clarify |
 | Agreed multi-step work | rumo-plan |
 | Defect or unexplained behavior | rumo-debug, then a failing test before the fix |
