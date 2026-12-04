@@ -16,11 +16,13 @@ Resolve a technical uncertainty with evidence strong enough for the next decisio
 ## Build The Evidence
 
 - Prefer primary sources: maintained documentation, release notes, source at a known revision, specifications, and original measurements. Use secondary sources to find leads or explain conflicting experiences, then check the claim at its source.
+- Start external searches with short, broad queries to see which sources exist, then narrow them.
 - For each decision-changing claim, keep the source location, applicable version or date, and the condition under which it holds. Link to the supporting section or cite a local file and line. Search snippets and product claims are leads until inspected.
 - Keep three kinds of support distinct: **documented** by a source, **implemented** in inspected code, and **observed** in a run you performed. Label your inference separately; none of these kinds automatically proves the others.
 - Resolve disagreement by checking versions, platform, configuration, and the workload. Several pages repeating one announcement are one source. When sources still disagree, describe the conflict and its effect on the decision.
 - Check the strongest plausible alternative against the same requirements, including what the host platform or a free substitute already provides. Include keeping the current approach when it is viable. Reject an option for a concrete constraint, not because it is unfamiliar or less popular.
-- Stop gathering material once the decision-changing uncertainties are resolved, or further work needs unavailable evidence. Report the remaining uncertainty instead of expanding the survey indefinitely.
+- A search that finds no relevant evidence says nothing beyond the sources and versions it reached. Before concluding that something is unsupported or absent, say where you looked and why those places would show it.
+- While evidence is still reachable, search again for any uncovered part of the question whose answer could change the conclusion. Stop gathering material once the decision-changing uncertainties are resolved, or further work needs unavailable evidence. Report the remaining uncertainty instead of expanding the survey indefinitely.
 
 ## Test Feasibility When Needed
 
