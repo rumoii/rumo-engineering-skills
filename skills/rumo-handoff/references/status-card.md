@@ -1,6 +1,6 @@
 # Status Card
 
-A status card answers, for a user who did not watch the work: what is mine to do now, what is done and how we know, and which decisions are mine. Keep it to about 40 lines so it is read in full. Write the headings and content in the user's language.
+A status card answers, for a user who did not watch the work: what is mine to do now, what is done and how we know, and which decisions are mine. Write the headings and content in the user's language, one or two sentences per item, for the user rather than for agents: commands, steps, and run details belong in plans, handoff documents, and run records.
 
 ## Template
 
@@ -8,36 +8,38 @@ A status card answers, for a user who did not watch the work: what is mine to do
 # <Project> status (updated <date>)
 
 ## This stage
-<Goal of the current stage in one line.>
-Deadline: <date> (<days left>). Review or exit conditions: <conditions, or "none set">.
+<Goal of the current stage in one line. A deadline, review, or exit condition, as a date or condition, only when one is set.>
 
 ## Your turn
-<First line: whether any agent is running now, and where.>
 1. ★ <The one thing that matters most.>
-2. <Other things for the user to do.>
-3. Waiting for your decision: <each open decision, one line, with what it blocks>.
-Agents next: <what agents will do, and when>.
+2. <Each other open item for the user. Name it, say what it blocks, and link to its detail when it has one.>
+3. <Each decision waiting for the user. Say what needs deciding and what it blocks.>
+
+Waiting on others: <external replies or events, with where to check them>.
+
+## Agents next
+
+- <Each open item for agents. Name it, say when to act or what triggers it, and link to existing detail.>
 
 ## Done, and how we know
-- <item>: <evidence level>
+- <item>: <where it holds and what is still unproven>
 
 ## Decisions
 - <decision>. Why: <reason>. Who: <you | ⚠ agent, unconfirmed>. <date>
 
 ## Details
-<Paths to the handoff, plan, and lists, for looking things up; not required reading.>
+<Sources that hold open items, such as a proposals or task directory, which pick-up always reads; paths to the handoff, plan, and history file.>
 ```
 
-## Evidence Levels
+## Open Items
 
-Mark each done item with the strongest level that holds, and name the check when it is automated:
+- An item stays listed by name until it is done or the user drops it. A link alone, or "and N more", does not count as listing it.
+- When the item's detail lives elsewhere, link it; when the item is recorded again, update the existing line instead of adding a second one.
+- Register a directory that holds a project's open items under Details, so pick-up reads it even when Git ignores it.
 
-- **You used it**: the user tried it themselves.
-- **Checks pass**: tests, builds, or scripted runs passed; name them.
-- **Code read only**: someone read the code; nothing ran.
-- **Not verified**.
+## Evidence
 
-An item the user has not tried says so, even when checks pass. Untried behavior the user must judge belongs under "Your turn".
+For each done item, say where it holds and what is still unproven: which checks passed, against which entry point or version, whether only code was read and nothing ran, and whether the user tried it. Put behavior the user must still try under "Your turn"; do not append "not tried yet" to items that need no trial by the user. Leave out run IDs and test counts; they belong in the run record or history file.
 
 ## Decisions
 
@@ -45,8 +47,9 @@ An item the user has not tried says so, even when checks pass. Untried behavior 
 - Who decided is either the user or an agent. An agent's decision carries ⚠ until the user confirms it; a record that does not show the user's approval counts as the agent's.
 - Keep rejected options in the handoff or plan; the card names only what was chosen.
 
-## Staying Short
+## Staying Current
 
 - Replace stale lines instead of adding below them. The card shows the present, not a history.
-- When it grows past about 40 lines, move confirmed decisions that no longer affect the current stage into the document listed under Details. Do not compress the wording to make room.
+- Leave out what goes stale on its own: days left, which agents are running now, empty "none set" fields. Write where to check a running job instead; pick-up checks it live.
 - A fact that cannot be verified now is left out or marked unverified, never copied forward.
+- Past about 40 lines, first remove duplicates and replace copied detail with links to the plan or report that holds it. Move whatever cannot be found elsewhere, such as finished items, verification history, and decisions that no longer affect the current stage, confirmed or not, word for word into a history file next to the card, keeping their ⚠ marks, and link it under Details. Open items never move out.

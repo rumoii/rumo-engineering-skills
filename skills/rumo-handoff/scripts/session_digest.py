@@ -3,9 +3,17 @@
 
 Read-only. Discovery reads session ownership metadata. Conversation content is
 parsed only for sessions in the given directory or worktree roots of its Git
-repository. `list` hides headless sessions by default. `show` keeps the user's
-messages, each turn's final reply (or labelled Codex commentary), and the latest
-compaction summary, and drops tool output and injected context.
+repository. `list` hides headless sessions by default. A headless session runs
+non-interactively, such as a review or task launched by another agent. `show`
+keeps user messages, each turn's final reply, and the latest compaction summary.
+It labels Codex commentary-only replies `agent (commentary)` and drops tool
+output and injected context. Codex usually stores its compaction summaries
+encrypted. `show` includes them when they are available in plain text.
+
+Claude Code sessions are read from CLAUDE_CONFIG_DIR (default ~/.claude). To add
+other Claude Code configurations, set RUMO_HANDOFF_CLAUDE_DIRS to the directories
+that contain their projects/ folders, separated by the platform path separator
+(';' on Windows, ':' on POSIX).
 """
 
 from __future__ import annotations
@@ -472,15 +480,25 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cwd", default=".", help="project directory (default: current directory)")
     sub = parser.add_subparsers(dest="command", required=True)
-    listing = sub.add_parser("list", help="recent sessions of this project, newest first")
-    listing.add_argument("--limit", type=int, default=5)
-    listing.add_argument("--include-headless", action="store_true", help="also list headless sessions")
+    listing = sub.add_parser(
+        "list",
+        help="recent sessions of this project, newest first",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    listing.add_argument("--limit", type=int, default=5, help="maximum number of sessions to list (default: %(default)s)")
+    listing.add_argument("--include-headless", action="store_true", help="also list non-interactive (headless) sessions")
     listing.add_argument("--since", type=float, help="only sessions updated within this many days")
     listing.add_argument("--grep", help="case-insensitive regex matched against the user's messages, compaction summaries, and titles")
-    showing = sub.add_parser("show", help="condensed timeline of one session")
+    showing = sub.add_parser(
+        "show",
+        help="condensed timeline of one session",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     showing.add_argument("session", help="session ID or a unique prefix from list")
     showing.add_argument("--max-chars", type=int, default=1500, help="cap per message (summaries get four times this)")
     showing.add_argument("--budget", type=int, default=40000, help="cap on the whole timeline; the oldest entries go first")
