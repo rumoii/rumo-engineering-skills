@@ -21,7 +21,6 @@ def main() -> int:
 
     commands = (
         (node, "extras/rumo-diagram/scripts/test-topology-skill.mjs"),
-        (node, "extras/rumo-imagegen/scripts/generate.test.mjs"),
         (sys.executable, "extras/rumo-daily-report/scripts/test_daily_report.py"),
         (sys.executable, "extras/rumo-study-guide/scripts/test_verify_refs.py"),
         (sys.executable, "extras/rumo-study-guide/scripts/test_build_examples.py"),

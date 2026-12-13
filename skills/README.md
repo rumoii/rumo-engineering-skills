@@ -41,4 +41,3 @@ Every skill uses the `rumo-` namespace and stays independent of any company, pro
 | `rumo-offline-delivery-audit` | Offline package integrity, provenance, installation, rollback, and acceptance limits |
 | `rumo-daily-report` | Incremental Chinese daily reports (manual only) |
 | `rumo-linux-inspect` | Read-only Linux hardware inventory or memory inspection (manual only) |
-| `rumo-imagegen` | One image through a configured OpenAI-compatible endpoint (manual only) |

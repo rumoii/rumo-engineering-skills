@@ -189,9 +189,8 @@ agent 可以调用你本机装的其他 AI 编程工具，请它们独立复查�
 | `rumo-offline-delivery-audit` | 离线交付包的完整性、溯源、安装、回滚与验收边界 |
 | `rumo-daily-report` | 按日期文本文件增量生成中文日报（仅手动调用） |
 | `rumo-linux-inspect` | 只读采集 Linux 硬件配置或巡检内存（仅手动调用） |
-| `rumo-imagegen` | 通过用户自配的 OpenAI 兼容接口生成单张图片（仅手动调用） |
 
-“仅手动调用”靠 frontmatter 的 `disable-model-invocation` 实现；Hermes 和 OpenCode 不认这个字段，模型仍可能自动选中这三个技能。要求严格手动的，在这两个客户端里不要安装它们。
+“仅手动调用”靠 frontmatter 的 `disable-model-invocation` 实现；Hermes 和 OpenCode 不认这个字段，模型仍可能自动选中这两个技能。要求严格手动的，在这两个客户端里不要安装它们。
 
 ```powershell
 .\install.ps1 -NoPull -ListExtras
