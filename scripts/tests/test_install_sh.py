@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from scripts.tests.skill_fixture import CORE_SKILLS, build_fixture_repo, promote_extra
+from scripts.tests.installer_usability import InstallerUsabilityCases, minimal_bin
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -237,29 +238,7 @@ class InstallShellTests(unittest.TestCase):
 
     def minimal_bin(self, temp_root: Path) -> Path:
         """Expose only the tools the installer needs, hiding installed clients."""
-        bin_dir = temp_root / "bin"
-        bin_dir.mkdir()
-        for command in (
-            "awk",
-            "basename",
-            "dirname",
-            "git",
-            "grep",
-            "head",
-            "ln",
-            "mkdir",
-            "python3",
-            "readlink",
-            "rm",
-            "sed",
-            "sh",
-            "sort",
-            "tr",
-        ):
-            source = shutil.which(command)
-            self.assertIsNotNone(source, command)
-            (bin_dir / command).symlink_to(source)
-        return bin_dir
+        return minimal_bin(temp_root, python=True)
 
     def test_skips_undetected_codex(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -384,7 +363,7 @@ class InstallShellTests(unittest.TestCase):
             profiles_repo = temp_root / "private-profiles"
             (profiles_repo / "profiles").mkdir(parents=True)
 
-            result = self.run_installer(
+            arguments = (
                 temp_root,
                 temp_root / "codex",
                 temp_root / "claude",
@@ -392,14 +371,15 @@ class InstallShellTests(unittest.TestCase):
                 "--profiles-repo",
                 str(profiles_repo),
             )
-
+            result = self.run_installer(*arguments)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            config = json.loads(
-                (temp_root / ".rumo-engineering-skills" / "config.json").read_text(
-                    encoding="utf-8"
-                )
-            )
+            config_path = temp_root / ".rumo-engineering-skills" / "config.json"
+            config = json.loads(config_path.read_text(encoding="utf-8"))
             self.assertEqual(Path(config["profiles_repo"]), profiles_repo.resolve())
+            modified = config_path.stat().st_mtime_ns
+            result = self.run_installer(*arguments)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(config_path.stat().st_mtime_ns, modified)
 
     def test_profiles_repo_dry_run_does_not_persist_configuration(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -504,7 +484,7 @@ class InstallShellTests(unittest.TestCase):
 
 
 @unittest.skipUnless(SH and os.name != "nt", "POSIX sh is not available on this host")
-class InstallShellExtrasTests(unittest.TestCase):
+class InstallShellExtrasTests(InstallerUsabilityCases, unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.temp_root = Path(self.temp_dir.name)
@@ -520,7 +500,7 @@ class InstallShellExtrasTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def run_installer(
-        self, *extra: str, pull: bool = False, env: dict[str, str] | None = None
+        self, *extra: str, pull: bool = False, env: dict[str, str] | None = None, timeout: int = 30
     ) -> subprocess.CompletedProcess[str]:
         command = [SH, str(self.repo / "install.sh"), "--repo", str(self.repo)]
         if not pull:
@@ -535,6 +515,7 @@ class InstallShellExtrasTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            timeout=timeout,
         )
 
     def create_link(self, link: Path, target: Path) -> None:
@@ -744,11 +725,29 @@ class InstallShellExtrasTests(unittest.TestCase):
         for home in self.homes.values():
             self.assertFalse(home.exists())
 
+    def test_python_preflight_rejects_old_and_hanging_candidates_before_pull(self) -> None:
+        (self.repo / ".git").mkdir()
+        bin_dir = minimal_bin(self.temp_root)
+        slow = bin_dir / "python3"
+        slow.write_text("#!/bin/sh\nexec sleep 15\n", encoding="utf-8")
+        slow.chmod(0o755)
+        old = bin_dir / "python"
+        old.write_text('#!/bin/sh\nprintf "%s\\n" 3.10 "$0"\n', encoding="utf-8")
+        old.chmod(0o755)
+        result = self.run_installer(
+            "--baseline", "--dry-run", pull=True, env=self.isolated_path(bin_dir), timeout=10
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("probe timed out after 3 seconds", result.stderr)
+        self.assertIn("Python 3.10 is below 3.11", result.stderr)
+        self.assertNotIn("pull --ff-only", result.stdout)
+        self.assertFalse(any(home.exists() for home in self.homes.values()))
+
     def test_uninstall_removes_only_this_repository_links(self) -> None:
         result = self.run_installer("--extras", "rumo-gamma")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"3 skills linked in {self.homes['claude'] / 'skills'}", result.stdout)
-        self.assertIn("Next: start a new agent session", result.stdout)
+        self.assertIn(f"Skill links in {self.homes['claude'] / 'skills'}: created=3", result.stdout)
+        self.assertIn("Next: start a new session in your agent client", result.stdout)
         skills = self.homes["claude"] / "skills"
         foreign = self.temp_root / "personal" / "rumo-foreign"
         foreign.mkdir(parents=True)
@@ -758,7 +757,7 @@ class InstallShellExtrasTests(unittest.TestCase):
 
         result = self.run_installer("--uninstall", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"3 skill links would be removed from {skills}", result.stdout)
+        self.assertIn(f"Skill links in {skills}: created=0, updated=0, unchanged=0, removed=3", result.stdout)
         self.assertEqual(self.installed("codex"), sorted((*CORE_SKILLS, "rumo-gamma")))
 
         result = self.run_installer("--uninstall")

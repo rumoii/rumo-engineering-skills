@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from scripts.tests.skill_fixture import CORE_SKILLS, build_fixture_repo, promote_extra
+from scripts.tests.installer_usability import InstallerUsabilityCases
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -307,12 +308,13 @@ class InstallPowerShellTests(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            config = json.loads(
-                (user_home / ".rumo-engineering-skills" / "config.json").read_text(
-                    encoding="utf-8"
-                )
-            )
+            config_path = user_home / ".rumo-engineering-skills" / "config.json"
+            config = json.loads(config_path.read_text(encoding="utf-8"))
             self.assertEqual(Path(config["profiles_repo"]), profiles_repo.resolve())
+            modified = config_path.stat().st_mtime_ns
+            result = self.run_installer(homes, "-ProfilesRepo", str(profiles_repo), environment=environment)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(config_path.stat().st_mtime_ns, modified)
 
     def test_invalid_profiles_repo_stops_before_link_changes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -424,7 +426,7 @@ class InstallPowerShellTests(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == "nt" and POWERSHELL, "PowerShell is not available")
-class InstallPowerShellExtrasTests(unittest.TestCase):
+class InstallPowerShellExtrasTests(InstallerUsabilityCases, unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.temp_root = Path(self.temp_dir.name)
@@ -695,8 +697,8 @@ class InstallPowerShellExtrasTests(unittest.TestCase):
     def test_uninstall_removes_only_this_repository_links(self) -> None:
         result = self.run_installer("-Extras", "rumo-gamma")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"3 skills linked in {self.homes['ClaudeHome'] / 'skills'}", result.stdout)
-        self.assertIn("Next: start a new agent session", result.stdout)
+        self.assertIn(f"Skill links in {self.homes['ClaudeHome'] / 'skills'}: created=3", result.stdout)
+        self.assertIn("Next: start a new session in your agent client", result.stdout)
         skills = self.homes["ClaudeHome"] / "skills"
         self.create_junction(skills / "rumo-foreign", self.temp_root / "personal" / "rumo-foreign")
         (skills / "rumo-real").mkdir()
@@ -704,7 +706,7 @@ class InstallPowerShellExtrasTests(unittest.TestCase):
 
         result = self.run_installer("-Uninstall", "-DryRun")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"3 skill links would be removed from {skills}", result.stdout)
+        self.assertIn(f"Skill links in {skills}: created=0, updated=0, unchanged=0, removed=3", result.stdout)
         self.assertEqual(self.installed("CodexHome"), sorted((*CORE_SKILLS, "rumo-gamma")))
 
         result = self.run_installer("-Uninstall")

@@ -30,16 +30,17 @@ cd /path/to/rumo-engineering-skills
 | Claude Code | `claude` 命令、配置目录已存在，或显式 `CLAUDE_HOME` / `CLAUDE_CONFIG_DIR` / `-ClaudeHome` / `--claude-home` | 所选配置目录下的 `skills`，默认 `~/.claude/skills` |
 | 共享 agents 目录 | `~/.agents` 已存在、`grok` 命令、`~/.grok`，或显式 `AGENTS_HOME` / `-AgentsHome` / `--agents-home` | `~/.agents/skills` |
 
-- 未检测到的客户端会跳过；一个都没检测到时直接失败，不做任何改动。
+- 未检测到的客户端会跳过。用 `-Only codex,agents` / `--only codex,agents` 可显式选择客户端，取值为 `codex`、`claude`、`agents`，可以用逗号分隔，也可以重复传入。安装、扩展增减、卸载和预览都按这个范围执行。
 - Claude 配置目录优先级：显式 `-ClaudeHome` / `--claude-home` > `CLAUDE_HOME` > `CLAUDE_CONFIG_DIR` > `~/.claude`。
+- 建立技能链接只需 Git 和当前系统的 shell。安装器检查所选技能的目录和 `SKILL.md` 中的 `name`。配置 Profile 仓库或处理常驻基线时需要 Python 3.11 或更高版本。
 - 安装器只管理 `rumo-*` 链接，不会删除其他来源的技能。
 - 同名链接如果来自另一个仓库，安装器会先停下；确认要切换来源后再加 `-ReplaceForeignLinks` / `--replace-foreign-links`。
-- 成功时每个客户端会输出一行 `<数量> skills linked in <目录>`，最后一行以 `Next:` 开头，提示下一步。
+- 安装器按目录列出 `created`、`updated`、`unchanged` 和 `removed` 的数量。同目标链接保留，`-DryRun` / `--dry-run` 可查看计划。安装成功的最后一行以 `Next:` 开头。
 - 安装完成后重新开一个客户端会话，让技能列表重新加载。
 - 装不上或装完看不到技能，见[遇到问题](#6-遇到问题)。
 - 想让基线规则每次会话都生效，加 `-Baseline` / `--baseline`，见 README 的“常驻基线”；让 AI 代你安装时，用 README“让 AI 帮你安装”一节的提示词。
 
-只用 Claude Code 的话，也可以不跑安装器，改为把默认技能装成插件，见 README 的“Claude Code 插件”一节。两种方式只能选一种，否则技能会重复出现。
+只用 Claude Code 的话，可以把默认技能装成插件，见 README 的“Claude Code 插件”一节。安装器发现该插件后会跳过 Claude Code 的技能链接。已有同源链接会保留，输出会给出只清理 Claude Code 安装器链接的命令。
 
 ### 可选扩展
 
@@ -226,20 +227,20 @@ python3 skills/rumo-project-profile/scripts/verify_profile.py \
 
 ### 新会话里看不到 rumo-* 技能
 
-1. 看安装器的输出里有没有 `skills linked in` 开头的那几行，目录是不是你在用的客户端(`.claude`、`.codex` 或 `.agents`)。缺了某个客户端，说明安装器没检测到它，用 `-ClaudeHome` / `--claude-home` 这类参数显式指定目录后重跑。
+1. 看 `Skill links in` 那几行是否列出了你在用的客户端目录。输出显示 Claude Code 已安装插件时，直接检查插件。其他情况下可以用 `-Only` / `--only` 选择客户端，或用 `-ClaudeHome` / `--claude-home` 这类参数指定目录。
 2. 按[第 2 节](#2-验证安装)第二层检查链接。
 3. 一定要开新会话，已经打开的会话不会重新加载技能列表。
 4. 用插件安装时，执行 `claude plugin list` 确认插件已启用；插件的技能名带前缀，例如 `/rumo-engineering-skills:rumo-verify`。
 
 ### 每个技能出现两次
 
-同时用了安装器和插件，或者客户端同时读取多个技能目录(见[其他客户端](#其他客户端))。只保留一种方式：保留插件，就运行 `.\install.ps1 -Uninstall` 删掉安装器建的链接；保留安装器，就按 README 的“卸载”一节卸载插件。
+同时用了安装器和插件，或者客户端同时读取多个技能目录(见[其他客户端](#其他客户端))。保留插件时，使用安装器输出的清理命令，或在同一仓库和 Claude 配置下运行 `.\install.ps1 -Only claude -Uninstall` / `./install.sh --only claude --uninstall`。保留安装器链接时，按 README 的“卸载”一节卸载插件。
 
-### 提示 `Git is required` 或 `Python 3 is required`
+### 提示 `Git is required` 或 `Python 3.11 or later is required`
 
-按提示里的命令安装，Windows 上是 `winget install --id Git.Git` 或 `winget install --id Python.Python.3.12`。装完关掉终端再重新打开，让新的 PATH 生效，然后重跑安装器。安装器在这一步退出时没有改动任何东西。
+缺少 Git 时，按提示安装。Windows 可用 `winget install --id Git.Git`，装好后新开终端。
 
-如果 Windows 上执行 `python --version` 打开了 Microsoft Store 或没有任何输出，说明只有系统自带的占位程序，仍然需要按上面的命令安装 Python。
+基线或 Profile 操作找不到 Python 时，安装器会列出候选和拒绝原因，再退出。Windows 会跳过 `WindowsApps` 中的 Microsoft Store 占位程序。已有 Python 时，用 `-Python <path>` / `--python <path>` 指定解释器路径。需要安装时，Windows 可用 `winget install --id Python.Python.3.12`。
 
 ### 提示 `exists as a real file or directory`
 

@@ -26,16 +26,16 @@ Engineering skills that make coding agents ask first, act carefully, and prove t
 
 A compact set of engineering skills for Claude Code, Codex, and other agents that load `SKILL.md` directories.
 
-You do not need to learn engineering conventions first. Once installed, the agent pins down the request before coding, backs "done" with evidence, and stops to confirm before dropping data, deleting files, or changing a server.
+You do not need to learn engineering conventions first. Once installed, the agent asks first when a request is unclear and starts right away when it is clear, backs "done" with evidence, and stops to confirm before dropping data, deleting files, or changing a server.
 
 ## Highlights
 
-- **Proven on a real team.** Since June 2026, dozens of engineers in the R&D department at my company have used these skills daily, in a customized edition with company-specific business content; this repository is the general edition without it. The skills carry no company, product, host, or deployment specifics; private facts live in a local [project profile](#advanced). Documentation is Chinese-first, with a complete English edition.
+- **Proven on a real team.** Since June 2026, dozens of engineers in the R&D department at my company have used these skills daily, in a customized edition with company-specific business content; this repository is the general edition without it. The skills carry no company, product, host, or deployment specifics; private facts live in a local [project profile](#advanced). Documentation is Chinese-first: the README has this English edition, while the getting-started guide and the changelog are Chinese only for now.
 - **Evals, not claims.** Model-run evals in Claude Code and Codex check whether a plain-language request picks the right skill; in Claude Code they also check whether the agent then does the right thing. Adding, removing, or renaming a skill, or changing a description, is [accepted in a real client](CONTRIBUTING.md#acceptance-before-push) on the affected selection cases before push; how well the body rules work is judged from real development. The cases live in [`evals/`](evals/).
-- **Brakes on risky operations.** Before dropping data, deleting files, changing a server, or touching production, the agent confirms the target and blast radius read-only and writes only after backup, rollback, and your explicit approval. These are rules for the agent, not an enforcement mechanism; use your client's own permission settings for hard limits.
+- **Brakes on risky operations.** Before dropping data, deleting files, changing a server, or touching production, the agent confirms the target and blast radius read-only, prepares a way to recover, and acts only after your explicit approval. It deletes only files you named that can be regenerated or recovered from Git, and stops to ask before going beyond that. These are rules for the agent, not an enforcement mechanism; use your client's own permission settings for hard limits.
 - **Small tasks stay small.** A one-line copy change gets no plan and no review, just the most relevant check before handoff. Every skill description stays within 100 words, enforced by the validator, so the always-loaded context stays cheap.
-- **Verify once, reuse every time.** A project verification recipe records how to start the application, what to click, and what proves success, and is run end to end once. The next agent follows it to check real features instead of rediscovering them.
-- **Cross-client, and able to delegate.** The same skills install into Claude Code, Codex, and other clients that read `SKILL.md`. They can also hand a task to another local CLI or model, or have the models you configured review the same change independently; the agent reviews it too, checks every finding against the code, and merges them into one report that names which models raised each finding.
+- **Verify once, reuse every time.** A project verification recipe records how to start the application, what to click, and what proves success, and is run end to end once. Once a project has a recipe, the next agent follows it to check real features instead of rediscovering them.
+- **Cross-client, and able to delegate.** The same skills install into Claude Code, Codex, and other clients that read `SKILL.md`. They can also hand a task to another local CLI or model, or have the models you configured review the same change independently; the agent reviews it too, checks every finding against the code, and merges them into one report that names which models raised each finding. Delegation and external reviews currently run on Windows and Linux/WSL only.
 
 ## What Changes
 
@@ -76,6 +76,16 @@ Skills marked manual only never fire on their own; call them by name. [Worked ex
 
 ## Quick Start
 
+### One Command (Needs Node.js)
+
+To try the skills without cloning:
+
+```bash
+npx skills add rumoii/rumo-engineering-skills -g
+```
+
+This downloads the open-source `skills` command-line tool, copies the default skills into `~/.agents/skills` (loaded by Codex and other clients that read that directory), and links them into `~/.claude/skills`. It installs no extras and does not write the always-on baseline; for the baseline in Claude Code alone, use the plugin below. Update with `npx skills update -g`. Uninstall with `npx skills remove -g` and pick the `rumo-*` skills from the list, or name them, for example `npx skills remove -g rumo-clarify -y`; do not add `--all`, which also removes skills from other sources. Choose one install method per machine, or every skill shows up twice.
+
 ### Claude Code Plugin
 
 The recommended route when you use only Claude Code; no clone needed. Run this in a session, then start a new session (Claude Code 2.1.275 or later):
@@ -91,26 +101,26 @@ claude plugin marketplace add rumoii/rumo-engineering-skills
 claude plugin install rumo-engineering-skills@rumo-engineering-skills
 ```
 
-Plugin skills carry a prefix, such as `/rumo-engineering-skills:rumo-clarify`. The plugin covers Claude Code only and has no extras; other clients use the installer. Choose one method per machine: if the installer already linked skills into `~/.claude/skills`, adding the plugin loads every skill twice.
+Plugin skills carry a prefix, such as `/rumo-engineering-skills:rumo-clarify`. The plugin covers Claude Code only and has no extras; other clients use the installer. Choose one method per machine: if the installer already linked skills into `~/.claude/skills`, adding the plugin loads every skill twice; remove the installer's links with `.\install.ps1 -Only claude -Uninstall` (`./install.sh --only claude --uninstall`). When the plugin is installed first, the installer skips Claude Code on its own.
 
 ### Install With An Agent
 
-For Codex or another client, give your agent this prompt. It previews the install, runs it, and tells you what changed:
+For Codex or another client, give your agent this prompt. It previews the install, runs it, and tells you where the skills went and how to remove them:
 
 ```text
 Install the skills from https://github.com/rumoii/rumo-engineering-skills by following its README.
-1. Clone it if it is not present, run the installer with --dry-run (-DryRun on Windows), and show me what it would change.
-2. Run the installer without --baseline and report which clients were linked.
-3. Ask me before writing to my user-level CLAUDE.md or AGENTS.md. Only if I agree, rerun it with --baseline (-Baseline) and show me the block it added.
-4. List the files that changed and remind me to start a new session.
-5. Remind me to run rumo-setup in the new session to choose the agents, models, and reasoning effort for multi-model review and delegation.
+1. Check which agent clients I have (Claude Code, Codex, and others) and tell me which ones will get the skills.
+2. Clone it if it is not present, run the installer with --dry-run (-DryRun on Windows), and show me what it would change.
+3. Run the installer without --baseline. Create links only through the installer; do not copy, delete, or change skills installed from elsewhere.
+4. Ask me before writing to my user-level CLAUDE.md or AGENTS.md. Only if I agree, rerun it with --baseline (-Baseline) and show me the block it added.
+5. Tell me which directories got the skills, which files changed, and how to uninstall, and remind me to start a new session.
 ```
 
 An agent installing from this README without that prompt follows the same rule: it never adds `--baseline` or `-Baseline` without the user's explicit agreement, because that edits the user's own instruction files.
 
 ### Install With The Installer
 
-You need Git and Python 3, but not administrator rights. `-ExecutionPolicy Bypass` applies to this one run and leaves system settings unchanged.
+You need Git, but not administrator rights. Linking skills needs no Python; only writing the always-on baseline or configuring a profiles repository needs Python 3.11 or later. The installer skips the Windows Store `python` stub; when it finds no working interpreter, name one with `-Python <path>` (`--python <path>`). `-ExecutionPolicy Bypass` applies to this one run and leaves system settings unchanged.
 
 ```powershell
 git clone https://github.com/rumoii/rumo-engineering-skills.git
@@ -124,7 +134,7 @@ cd rumo-engineering-skills
 ./install.sh --no-pull
 ```
 
-The installer validates the repository, then links the default skills into every detected client (Codex, Claude Code, and the shared `~/.agents` directory). It manages only `rumo-*` links and leaves other skills alone. On success it prints one `<count> skills linked in <directory>` line per client and ends with a line starting `Next:`. Start a new session afterwards so the client reloads its skill list.
+The installer checks the skill directories it is about to install, then links the default skills into every detected client (Codex, Claude Code, and the shared `~/.agents` directory); to install for some of them only, add `-Only codex,claude` (`--only codex,claude`), choosing from `codex`, `claude`, and `agents`. It manages only `rumo-*` links and leaves other skills alone. It prints one `Skill links in <directory>: created=…, updated=…, unchanged=…, removed=…` line per client; rerunning the same version shows only `unchanged`. The last line starts with `Next:`. Start a new session afterwards so the client reloads its skill list.
 
 ### Configure Agents The First Time (Optional)
 
@@ -142,9 +152,9 @@ The CLIs with a completed real run are codex, claude, grok, opencode, pi, and qw
 
 | Client | Install method | Verified |
 | --- | --- | --- |
-| Claude Code | Plugin or installer | Install, loading, trigger evals, behavior evals (including cross-skill cases) |
-| Codex | Installer | Install, loading, trigger evals |
-| Other clients that read `~/.agents/skills` | Installer plus the shared directory | Install and loading only |
+| Claude Code | Plugin, `npx skills`, or installer | Install, loading, trigger evals, behavior evals (including cross-skill cases) |
+| Codex | `npx skills` or installer | Install, loading, trigger evals |
+| Other clients that read `~/.agents/skills` | `npx skills` or installer, plus the shared directory | Install and loading only |
 
 A successful call by name shows that the client loaded the skill, not that it will pick the skill from a plain-language request. [GETTING_STARTED.md](GETTING_STARTED.md#其他客户端) (Chinese) shows how to connect other clients. External-agent `start` and `resume` currently require Windows or Linux/WSL. Other platforms, including macOS, can inspect existing run records only; installing the skills does not enable those external-run features.
 
@@ -171,7 +181,7 @@ Installed by default.
 | `rumo-prose` | Comments, errors, logs, UI strings, docs, and agent-facing files that keep every fact |
 | `rumo-frontend` | Frontend page work and new interface design with accessibility checks, local dev-server troubleshooting, and requested browser evidence |
 | `rumo-explain` | Explain in plain words how a part of the repository works and why it was built that way: smallest complete answer first, reasons traced to git history and decision records, read-only |
-| `rumo-handoff` | Keep one status card per project that shows what the user needs to do, how completed work was verified, and which decisions are theirs. At wrap-up, check and update progress and plan records, clean up this task's terminals and provably safe worktrees, and ask about unconfirmed decisions newly recorded this session or needed for the next step. Write a self-contained handoff when the user asks for one or the recipient cannot pick up from the available records, and link it into existing navigation. When asked for progress or the next step in a new session, read this project's recent Claude Code, Codex, and Kimi Code sessions, check them against the repository, and report verified conclusions first |
+| `rumo-handoff` | Keep one status card per project for the user; at wrap-up, check progress and clean up what the task started; in a new session, read recent sessions, check them against the repository, and report verified conclusions first |
 | `rumo-project-profile` | Resolve and validate private project profiles for other skills |
 | `rumo-reflect` | Session retrospective: recurring mistakes and corrections, each fix discussed and applied only with your approval |
 | `rumo-setup` | Choose, once or at any time, the CLI, model, and reasoning effort for multi-model review and default delegation; probes each lane read-only before saving |
@@ -231,7 +241,7 @@ Later runs without options keep the block current, and when it is absent they en
 
 The installer writes only these: the `rumo-*` links in client skill directories; the baseline block in `CLAUDE.md` and `AGENTS.md`, once you agree; and `~/.rumo-engineering-skills/config.json` when you pass `-ProfilesRepo`.
 
-**Update.** Installer: rerun `.\install.ps1` or `./install.sh` without `-NoPull` (`--no-pull`). It runs `git pull --ff-only` first, then relinks, keeping installed extras and the baseline block; start a new session afterwards. If the pull succeeds but a later validation or installation step fails, the installer also warns that existing links may already serve updated content; the repository has not been rolled back. Plugin: run `claude plugin marketplace update rumo-engineering-skills`, then `claude plugin update rumo-engineering-skills@rumo-engineering-skills`, and start a new session. An installed plugin updates only when a release raises its `version`; see [CHANGELOG.md](CHANGELOG.md) for what each version changed. The installer links to this checkout, so to stay on one version, check out a release tag such as `git checkout v0.9.0` in the checkout and rerun the installer with `-NoPull` (`--no-pull`); to return to the latest version, run `git checkout main` and rerun without `-NoPull`.
+**Update.** Installer: rerun `.\install.ps1` or `./install.sh` without `-NoPull` (`--no-pull`). It runs `git pull --ff-only` first, then changes only the links that differ, keeping installed extras and the baseline block; start a new session afterwards. When a step fails, the installer lists the steps it completed and the one that failed; if the pull already succeeded, it also warns that existing links may already serve updated content, which does not mean the repository was rolled back. Plugin: run `claude plugin marketplace update rumo-engineering-skills`, then `claude plugin update rumo-engineering-skills@rumo-engineering-skills`, and start a new session. An installed plugin updates only when a release raises its `version`; see [CHANGELOG.md](CHANGELOG.md) for what each version changed. The installer links to this checkout, so to stay on one version, check out a release tag such as `git checkout v0.9.0` in the checkout and rerun the installer with `-NoPull` (`--no-pull`); to return to the latest version, run `git checkout main` and rerun without `-NoPull`.
 
 **Uninstall.** Installer: add `-DryRun` (`--dry-run`) first to see what would go, then run `.\install.ps1 -Uninstall` or `./install.sh --uninstall`. Uninstall removes only the `rumo-*` links into this repository and the always-on baseline block, and leaves skills from other sources alone. It keeps the cloned repository, `~/.rumo-engineering-skills/config.json`, and project profiles; delete those by hand when you no longer need them. Plugin: run `claude plugin uninstall rumo-engineering-skills@rumo-engineering-skills`, then start a new session.
 
@@ -264,17 +274,17 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing a skill or script.
 
 ```powershell
 py -3 scripts\verify_skills.py
-py -3 -m unittest discover -s scripts\tests -p "test_*.py"
+py -3 scripts\run_tests.py
 py -3 scripts\run_auxiliary_tests.py
 ```
 
 ```bash
 python3 scripts/verify_skills.py
-python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 scripts/run_tests.py
 python3 scripts/run_auxiliary_tests.py
 ```
 
-On Windows without the `py` launcher, use `python`. The `install.sh` tests run only on Linux, macOS, or WSL and are skipped on Windows. The validator checks names, frontmatter, UI metadata, relative links, catalog inventories grouped into default skills and extras, default-skill size, description length, script paths inside each skill, trigger-case coverage, stray license files, JSON syntax, likely secrets, and tracked credential files. To block private vocabulary, list terms in `~/.rumo-engineering-skills/forbidden-terms.txt` (or the file named by `RUMO_FORBIDDEN_TERMS_FILE`), one per line, with a `re:` prefix for regular expressions; keep that file out of the repository.
+On Windows without the `py` launcher, use the full path of a working Python. `run_tests.py` gives the tests a clean temporary home, an empty Git configuration, and a temporary directory outside the repository, and drops `RUMO_*` and `GIT_*` variables, so the host environment does not change the result; its arguments go straight to `unittest`, for example to run a single test module. The `install.sh` tests run only on Linux, macOS, or WSL and are skipped on Windows. The validator checks names, frontmatter, UI metadata, relative links, catalog inventories grouped into default skills and extras, default-skill size, description length, script paths inside each skill, trigger-case coverage, stray license files, JSON syntax, likely secrets, and tracked credential files. To block private vocabulary, list terms in `~/.rumo-engineering-skills/forbidden-terms.txt` (or the file named by `RUMO_FORBIDDEN_TERMS_FILE`), one per line, with a `re:` prefix for regular expressions; keep that file out of the repository.
 
 These commands check the repository, not an installation. [GETTING_STARTED.md](GETTING_STARTED.md#2-验证安装) (Chinese) shows how to check the installed state.
 

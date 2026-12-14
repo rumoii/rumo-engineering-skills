@@ -59,7 +59,7 @@ Windows:
 
 ```powershell
 py -3 scripts\verify_skills.py
-py -3 -m unittest discover -s scripts\tests -p "test_*.py"
+py -3 scripts\run_tests.py
 py -3 scripts\run_auxiliary_tests.py
 git diff --check
 ```
@@ -68,10 +68,14 @@ Linux and macOS:
 
 ```bash
 python3 scripts/verify_skills.py
-python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 scripts/run_tests.py
 python3 scripts/run_auxiliary_tests.py
 git diff --check
 ```
+
+Use the path to a working Python interpreter if `py -3` or `python3` is
+unavailable. To run one test module, pass its unittest name to the runner, for
+example `python3 scripts/run_tests.py scripts.tests.test_project_profile`.
 
 ### Acceptance before push
 

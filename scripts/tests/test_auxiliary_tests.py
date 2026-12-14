@@ -1,6 +1,7 @@
 import io
 import subprocess
 import unittest
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from scripts import run_auxiliary_tests
@@ -14,7 +15,8 @@ class AuxiliarySummaryTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, code, stdout=tap)
             return subprocess.CompletedProcess(command, 0)
 
-        with patch("shutil.which", return_value="node"), patch("subprocess.run", side_effect=run), \
+        with patch.object(run_auxiliary_tests, "isolated_test_environment", return_value=nullcontext({"PATH": ""})), \
+                patch("shutil.which", return_value="node"), patch("subprocess.run", side_effect=run), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             return run_auxiliary_tests.main(), output.getvalue()
 

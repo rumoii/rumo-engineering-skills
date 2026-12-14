@@ -3,11 +3,16 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+if __package__:
+    from .run_tests import isolated_test_environment
+else:
+    sys.dont_write_bytecode = True
+    from run_tests import isolated_test_environment
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -15,7 +20,16 @@ RENDER_TEST = "extras/rumo-study-guide/scripts/test_check_render.mjs"
 
 
 def main() -> int:
-    node = shutil.which("node")
+    try:
+        with isolated_test_environment() as env:
+            return run_suite(env)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        print(f"Test environment setup failed: {exc}", file=sys.stderr)
+        return 2
+
+
+def run_suite(env: dict[str, str]) -> int:
+    node = shutil.which("node", path=env["PATH"])
     if not node:
         print("Node.js is required for the auxiliary skill tests.", file=sys.stderr)
         return 2
@@ -34,8 +48,6 @@ def main() -> int:
         (sys.executable, "skills/rumo-review/scripts/test_app_server_review.py"),
         (sys.executable, "extras/rumo-linux-inspect/scripts/remote_memory_inspection.py", "--dry-run", "--host", "<host>"),
     )
-    # Installers link skill directories, so bytecode caches written here would show up in every client.
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     render_skip = None
     for command in commands:
         print(f"+ {' '.join(command)}", flush=True)

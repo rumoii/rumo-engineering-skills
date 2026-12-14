@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Validates this skills repository and links its default skills, plus any requested optional skills, into each detected agent client.
+Checks the selected skills and links them into the selected agent clients.
 
 .PARAMETER Repo
 Local skills repository. Defaults to RUMO_SKILLS_REPO, then this script's checkout, then ~/.rumo-engineering-skills.
@@ -16,6 +16,12 @@ Claude Code home directory. Defaults to CLAUDE_HOME, then CLAUDE_CONFIG_DIR, the
 
 .PARAMETER AgentsHome
 Shared agent skills home directory. Defaults to AGENTS_HOME, then ~/.agents.
+
+.PARAMETER Only
+Select clients by name: codex, claude, agents. Accepts comma-separated values and can be passed more than once.
+
+.PARAMETER Python
+Try this interpreter path first for baseline or profiles operations. Linking skills does not require Python.
 
 .PARAMETER Remote
 Clone URL used when the repository is absent. Defaults to RUMO_SKILLS_REMOTE.
@@ -33,7 +39,7 @@ List optional skills without changing anything.
 Do not update an existing checkout.
 
 .PARAMETER DryRun
-Print operations without changing links.
+Print the plan without changing files or links.
 
 .PARAMETER ReplaceForeignLinks
 Replace same-name links that point into another repository.
@@ -45,7 +51,7 @@ Add the always-on baseline block to CLAUDE.md and AGENTS.md of each detected Cla
 Remove the always-on baseline block from those files.
 
 .PARAMETER Uninstall
-Remove every rumo-* link that points into this repository from each detected client, and the baseline block. Keeps the repository, its configuration, and project profiles.
+Remove the rumo-* links that point into this repository and remove its baseline block for the selected clients. Keeps the repository, its configuration, and project profiles.
 
 .PARAMETER Help
 Print this help and exit without checking or changing anything.
@@ -65,36 +71,66 @@ Print this help and exit without checking or changing anything.
 .EXAMPLE
 .\install.ps1 -Uninstall -DryRun
 #>
-# Named parameters only: a stray word such as --help must fail instead of becoming -Repo.
-[CmdletBinding(PositionalBinding = $false)]
-param(
-  [string]$Repo = $env:RUMO_SKILLS_REPO,
-  [string]$ProfilesRepo = "",
-  [string]$CodexHome = $env:CODEX_HOME,
-  [string]$ClaudeHome = $env:CLAUDE_HOME,
-  [string]$AgentsHome = $env:AGENTS_HOME,
-  [string]$Remote = $(if ($env:RUMO_SKILLS_REMOTE) { $env:RUMO_SKILLS_REMOTE } else { "https://github.com/rumoii/rumo-engineering-skills.git" }),
-  [string[]]$Extras = @(),
-  [string[]]$RemoveExtras = @(),
-  [switch]$ListExtras,
-  [switch]$NoPull,
-  [switch]$DryRun,
-  [switch]$ReplaceForeignLinks,
-  [switch]$Baseline,
-  [switch]$RemoveBaseline,
-  [switch]$Uninstall,
-  [Alias("h")][switch]$Help
-)
+# PowerShell's named parameter binder rejects repeated flags, including array parameters.
+$Options = @{
+  Repo = $env:RUMO_SKILLS_REPO
+  ProfilesRepo = ""
+  CodexHome = $env:CODEX_HOME
+  ClaudeHome = $env:CLAUDE_HOME
+  AgentsHome = $env:AGENTS_HOME
+  Remote = if ($env:RUMO_SKILLS_REMOTE) { $env:RUMO_SKILLS_REMOTE } else { "https://github.com/rumoii/rumo-engineering-skills.git" }
+  Only = @()
+  Python = ""
+  Extras = @()
+  RemoveExtras = @()
+}
+$SwitchNames = @("ListExtras", "NoPull", "DryRun", "ReplaceForeignLinks", "Baseline", "RemoveBaseline", "Uninstall", "Help")
+foreach ($Name in $SwitchNames) { $Options[$Name] = $false }
+$Seen = @{}
+for ($Index = 0; $Index -lt $args.Count; $Index++) {
+  $Token = $args[$Index]
+  if ($Token -in @("-h", "--help")) { $Token = "-Help" }
+  if ($Token -isnot [string] -or $Token -notmatch '^-(?<name>[A-Za-z]+)(?<colon>:)?$' -or -not $Options.ContainsKey($Matches.name)) {
+    throw "Unknown option: $Token"
+  }
+  $Name = $Matches.name
+  if ($Seen.ContainsKey($Name) -and $Name -ne "Only") { throw "Option -$Name was passed more than once; nothing was changed." }
+  $Seen[$Name] = $true
+  if ($Name -in $SwitchNames -and -not $Matches.colon) {
+    $Options[$Name] = $true
+    continue
+  }
+  if ($Index + 1 -eq $args.Count -or ($args[$Index + 1] -is [string] -and $args[$Index + 1] -match '^--?[A-Za-z]+:?$')) {
+    throw "Missing value for -$Name; nothing was changed."
+  }
+  $Index++
+  if ($Name -eq "Only") { $Options[$Name] += @($args[$Index]) }
+  else { $Options[$Name] = $args[$Index] }
+}
+foreach ($Name in $Options.Keys) { Set-Variable -Name $Name -Value $Options[$Name] }
 
 if ($Help) {
-  Get-Help $PSCommandPath -Detailed | Out-String -Width 120 | Write-Host
+  Write-Host 'Usage: .\install.ps1 [options]'
+  $HelpText = [regex]::Match((Get-Content -LiteralPath $PSCommandPath -Raw), '(?s)\A<#(.*?)#>').Groups[1].Value
+  foreach ($Entry in [regex]::Matches($HelpText, '(?ms)^\.PARAMETER (\w+)\r?\n(.+?)(?=^\.\w+|\z)')) {
+    Write-Host ("  -{0,-23} {1}" -f $Entry.Groups[1].Value, $Entry.Groups[2].Value.Trim())
+  }
   exit 0
 }
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $PullCompleted = $false
+$CurrentStep = ""
+$CompletedSteps = [System.Collections.Generic.List[string]]::new()
 trap {
+  if ($CurrentStep) {
+    if ($CompletedSteps.Count) {
+      Write-Host "Completed steps:"
+      foreach ($Step in $CompletedSteps) { Write-Host "  $Step" }
+    } else { Write-Host "Completed steps: none" }
+    Write-Host "Failed step: $CurrentStep"
+  }
   if ($PullCompleted) {
     Write-Host "Repository pull completed, but installation did not finish; existing skill links may already serve updated content."
   }
@@ -106,39 +142,105 @@ $ClaudeHomeExplicit = -not [string]::IsNullOrWhiteSpace($ClaudeHome)
 $AgentsHomeExplicit = -not [string]::IsNullOrWhiteSpace($AgentsHome)
 $ProfilesRepoExplicit = -not [string]::IsNullOrWhiteSpace($ProfilesRepo)
 if (-not $ProfilesRepo) { $ProfilesRepo = $env:RUMO_SKILL_PROFILES_REPO }
-$PythonInstallHint = "Install Python 3 (Windows: winget install --id Python.Python.3.12; macOS or Linux: your package manager), then rerun."
+$MinimumPython = [version]"3.11"
 
 function Invoke-Step {
   param([Parameter(Mandatory = $true)][string]$Display, [Parameter(Mandatory = $true)][scriptblock]$Command)
-  if ($DryRun) { Write-Host "+ $Display" } else { & $Command }
+  $script:CurrentStep = $Display
+  & $Command
+  if (-not $DryRun) { $CompletedSteps.Add($Display) }
+  $script:CurrentStep = ""
 }
 
-function Invoke-SkillValidation {
-  param([Parameter(Mandatory = $true)][string]$RepoPath)
-  $Validator = Join-Path $RepoPath "scripts\verify_skills.py"
-  if (-not (Test-Path $Validator -PathType Leaf)) { throw "Skill validator not found: $Validator" }
-  if (Get-Command py -ErrorAction SilentlyContinue) { & py -3 $Validator --repo-root $RepoPath }
-  elseif (Get-Command python3 -ErrorAction SilentlyContinue) { & python3 $Validator --repo-root $RepoPath }
-  elseif (Get-Command python -ErrorAction SilentlyContinue) { & python $Validator --repo-root $RepoPath }
-  else { throw "Python 3 is required to validate skills before installation. $PythonInstallHint No skill links were changed." }
-  if ($LASTEXITCODE -ne 0) { throw "Skill validation failed; no skill links were changed." }
+function Get-ProbedPython {
+  param([string]$Candidate, [switch]$Launcher)
+  if (($Candidate -split '[/\\]') -contains "WindowsApps") { throw "Microsoft Store stub (WindowsApps)" }
+  if (-not (Test-Path -LiteralPath $Candidate -PathType Leaf)) { throw "file not found" }
+  $StartInfo = [Diagnostics.ProcessStartInfo]::new()
+  $StartInfo.FileName = $Candidate
+  $StartInfo.Arguments = '-E -S -c "import os, sys; os.write(1, (''%d.%d\n%s\n'' % (sys.version_info[0], sys.version_info[1], sys.executable)).encode(''utf-8''))"'
+  if ($Launcher) { $StartInfo.Arguments = "-3 $($StartInfo.Arguments)" }
+  $StartInfo.UseShellExecute = $false
+  $StartInfo.CreateNoWindow = $true
+  $StartInfo.RedirectStandardOutput = $true
+  $StartInfo.RedirectStandardError = $true
+  $StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $Process = [Diagnostics.Process]::Start($StartInfo)
+  try {
+    $StandardOutput = $Process.StandardOutput.ReadToEndAsync()
+    [void]$Process.StandardError.ReadToEndAsync()
+    if (-not $Process.WaitForExit(3000)) {
+      try { $Process.Kill() } catch [InvalidOperationException] { }
+      throw "probe timed out after 3 seconds"
+    }
+    if ($Process.ExitCode -ne 0) { throw "probe exited with code $($Process.ExitCode)" }
+    if (-not $StandardOutput.Wait(500)) { throw "probe output did not close" }
+    $Lines = $StandardOutput.Result.TrimEnd("`r", "`n") -split '\r?\n'
+    if ($Lines.Count -ne 2 -or $Lines[0] -notmatch '^\d+\.\d+$') { throw "probe did not report a Python version and executable" }
+    if ([version]$Lines[0] -lt $MinimumPython) { throw "Python $($Lines[0]) is below $MinimumPython" }
+    $Executable = $Lines[1]
+    if (($Executable -split '[/\\]') -contains "WindowsApps") { throw "reported a Microsoft Store stub (WindowsApps)" }
+    if (-not [IO.Path]::IsPathRooted($Executable) -or -not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
+      throw "probe did not report an existing absolute executable path"
+    }
+    return $Executable
+  } finally { $Process.Dispose() }
+}
+
+function Resolve-InstallerPython {
+  $Failures = [System.Collections.Generic.List[string]]::new()
+  if ($Python) {
+    try { return Get-ProbedPython ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Python)) }
+    catch { $Failures.Add("-Python ($Python): $($_.Exception.Message)") }
+  }
+  foreach ($Name in @("py", "python3", "python")) {
+    $Label = if ($Name -eq "py") { "py -3" } else { $Name }
+    $Candidates = @(Get-Command $Name -CommandType Application -All -ErrorAction SilentlyContinue)
+    if ($Candidates.Count -eq 0) { $Failures.Add("${Label}: not found on PATH") }
+    foreach ($Candidate in $Candidates) {
+      try { return Get-ProbedPython $Candidate.Path -Launcher:($Name -eq "py") }
+      catch { $Failures.Add("$Label ($($Candidate.Path)): $($_.Exception.Message)") }
+    }
+  }
+  Write-Host "Python $MinimumPython or later is required for the requested baseline or profiles operation."
+  foreach ($Failure in $Failures) { Write-Host "  $Failure" }
+  throw "Pass -Python <path> to a working interpreter. Nothing was changed."
 }
 
 function Sync-BaselineBlock {
   param([Parameter(Mandatory = $true)][string]$Target, [Parameter(Mandatory = $true)][string]$Mode)
-  if (-not (Test-Path $BaselineScript -PathType Leaf)) { return "skipped" }
   $Arguments = @($BaselineScript, "--target", $Target, "--$Mode")
   if ($DryRun) { $Arguments += "--dry-run" }
-  if (Get-Command py -ErrorAction SilentlyContinue) { $Output = & py -3 @Arguments }
-  elseif (Get-Command python3 -ErrorAction SilentlyContinue) { $Output = & python3 @Arguments }
-  else { $Output = & python @Arguments }
-  if ($LASTEXITCODE -ne 0) { throw "Baseline block update failed for $Target; skill links were already synced." }
+  $Output = Invoke-Step "Baseline ${Mode}: $Target" {
+    & $PythonPath @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Baseline block update failed for $Target." }
+  }
   $Action = "$Output".Trim()
   if ($Action -in @("added", "updated", "removed")) {
     $Prefix = if ($DryRun) { "Would update baseline" } else { "Baseline" }
     Write-Host "$Prefix ($Action): $Target"
   }
   return $Action
+}
+
+function Sync-ProfilesRepo {
+  # Reuse the helper's config reader and writer paths, skipping an identical configuration.
+  $Script = @'
+import runpy
+import sys
+
+script, profiles = sys.argv[1:]
+helper = runpy.run_path(script)
+try:
+    if helper['read_profiles_repo']() == helper['validate_profiles_repo'](profiles):
+        sys.exit(0)
+except (ValueError, OSError, RuntimeError):
+    pass
+sys.argv = [script, '--profiles-repo', profiles]
+sys.exit(helper['main']())
+'@
+  & $PythonPath -B -c $Script $ProfileConfig $ProfilesRepo
+  if ($LASTEXITCODE -ne 0) { throw "Profiles repository configuration failed; no skill links were changed." }
 }
 
 function Remove-SkillLink {
@@ -156,7 +258,7 @@ function Get-LinkTarget {
   if (-not $Target) { return "" }
   try {
     if ([IO.Path]::IsPathRooted([string]$Target)) { return [IO.Path]::GetFullPath([string]$Target) }
-    return [IO.Path]::GetFullPath((Join-Path $Item.DirectoryName ([string]$Target)))
+    return [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetDirectoryName($Item.FullName)) ([string]$Target)))
   }
   catch { return [string]$Target }
 }
@@ -168,8 +270,8 @@ function Split-NameList {
 
 function Get-SkillDirs {
   param([Parameter(Mandatory = $true)][string]$Root)
-  if (-not (Test-Path $Root -PathType Container)) { return @() }
-  return @(Get-ChildItem -Path $Root -Directory | Where-Object { $_.Name -like "rumo-*" } | Sort-Object Name)
+  if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return @() }
+  return @(Get-ChildItem -LiteralPath $Root -Directory | Where-Object { $_.Name -like "rumo-*" } | Sort-Object Name)
 }
 
 function Test-PathWithin {
@@ -186,8 +288,8 @@ function Test-OwnedLinkTarget {
 
 function Get-RumoLinks {
   param([Parameter(Mandatory = $true)][string]$TargetSkillsPath)
-  return @(Get-ChildItem -Path $TargetSkillsPath -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like "rumo-*" -and $_.LinkType -in @("SymbolicLink", "Junction") })
+  return @(Get-ChildItem -LiteralPath $TargetSkillsPath -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like "rumo-*" -and $_.LinkType -in @("SymbolicLink", "Junction") } | Sort-Object Name)
 }
 
 function Get-DesiredSkillDirs {
@@ -204,7 +306,10 @@ function Get-DesiredSkillDirs {
 
   $Desired = [ordered]@{}
   foreach ($Dir in $CoreDirs) { $Desired[$Dir.Name] = $Dir.FullName }
-  foreach ($Name in $Selected) { $Desired[$Name] = $ExtraDirs[$Name] }
+  foreach ($Name in $Selected) {
+    $Source = $ExtraDirs[$Name]
+    $Desired[[IO.Path]::GetFileName($Source)] = $Source
+  }
   return $Desired
 }
 
@@ -215,57 +320,113 @@ function Get-RemovalNotice {
   return "Removed stale link $Name."
 }
 
-function Assert-SkillLinksSafe {
-  param([Parameter(Mandatory = $true)][string[]]$TargetSkillsPaths)
-  $Issues = [System.Collections.Generic.List[string]]::new()
-  foreach ($TargetSkillsPath in $TargetSkillsPaths) {
-    $Desired = Get-DesiredSkillDirs $TargetSkillsPath
-    foreach ($Name in $Desired.Keys) {
-      $LinkPath = Join-Path $TargetSkillsPath $Name
-      $Existing = Get-Item -LiteralPath $LinkPath -Force -ErrorAction SilentlyContinue
-      if (-not $Existing) { continue }
-      if ($Existing.LinkType -notin @("SymbolicLink", "Junction")) {
-        $Issues.Add("$LinkPath exists as a real file or directory; move or rename it, then rerun")
-        continue
-      }
-      $Expected = [IO.Path]::GetFullPath($Desired[$Name])
-      $Actual = Get-LinkTarget $Existing
-      if ($Actual -and -not (Test-OwnedLinkTarget $Actual) -and -not $ReplaceForeignLinks) {
-        $Issues.Add("$LinkPath points to $Actual (expected $Expected); use -ReplaceForeignLinks to replace it")
-      }
-    }
+function Assert-SelectedSkill {
+  param([string]$Source, [string]$Name)
+  if (-not (Test-Path -LiteralPath $Source -PathType Container)) { throw "Selected skill directory not found: $Source" }
+  $SkillFile = Join-Path $Source "SKILL.md"
+  if (-not (Test-Path -LiteralPath $SkillFile -PathType Leaf)) { throw "Selected skill file not found: $SkillFile" }
+  $Lines = @(Get-Content -LiteralPath $SkillFile -Encoding UTF8)
+  $Closing = if ($Lines.Count -gt 1) { [Array]::IndexOf($Lines, "---", 1) } else { -1 }
+  if ($Closing -gt 1 -and $Lines[0] -ceq "---") {
+    $Names = @(foreach ($Line in $Lines[1..($Closing - 1)]) {
+      if ($Line -cmatch '^name:\s*(.*?)\s*$') { $Matches[1] -replace '^("|'')(.*)\1$', '$2' }
+    })
+    if ($Names.Count -eq 1 -and $Names[0] -ceq $Name) { return }
   }
-  if ($Issues.Count -gt 0) {
-    throw "Skill link preflight failed; no links were changed:`n- $($Issues -join "`n- ")"
-  }
+  throw "Expected frontmatter name '$Name' in $SkillFile."
 }
 
-function Sync-SkillLinks {
+function Get-LinkPlan {
   param([Parameter(Mandatory = $true)][string]$TargetSkillsPath)
-  $Desired = Get-DesiredSkillDirs $TargetSkillsPath
-  Invoke-Step "New-Item -ItemType Directory -Force -Path `"$TargetSkillsPath`"" {
-    New-Item -ItemType Directory -Force -Path $TargetSkillsPath | Out-Null
-  }
+  $Desired = if ($Uninstall) { [ordered]@{} } else { Get-DesiredSkillDirs $TargetSkillsPath }
   foreach ($Name in $Desired.Keys) {
     $LinkPath = Join-Path $TargetSkillsPath $Name
     $Source = $Desired[$Name]
+    Assert-SelectedSkill $Source $Name
     $Existing = Get-Item -LiteralPath $LinkPath -Force -ErrorAction SilentlyContinue
+    $Actual = ""
+    $Action = "created"
     if ($Existing) {
       if ($Existing.LinkType -notin @("SymbolicLink", "Junction")) {
-        throw "Refusing to replace non-link skill path: $LinkPath"
+        throw "Skill link preflight failed; no links were changed: $LinkPath exists as a real file or directory; move or rename it, then rerun."
       }
-      Invoke-Step "Remove link `"$LinkPath`"" { Remove-SkillLink $Existing }
+      $Actual = Get-LinkTarget $Existing
+      $Action = "updated"
+      if ($Actual -eq $Source) { $Action = "unchanged" }
+      elseif (-not (Test-OwnedLinkTarget $Actual) -and -not $ReplaceForeignLinks) {
+        throw "Skill link preflight failed; no links were changed: $LinkPath points to $Actual (expected $Source); use -ReplaceForeignLinks to replace it."
+      }
     }
-    Invoke-Step "New-Item -ItemType Junction -Path `"$LinkPath`" -Target `"$Source`"" {
-      New-Item -ItemType Junction -Path $LinkPath -Target $Source | Out-Null
-    }
+    [pscustomobject]@{ Action = $Action; Path = $LinkPath; Source = $Source; Previous = $Actual; Name = $Name }
   }
   foreach ($Link in (Get-RumoLinks $TargetSkillsPath)) {
-    if ($Desired.Contains($Link.Name) -or -not (Test-OwnedLinkTarget (Get-LinkTarget $Link))) { continue }
-    Write-Host (Get-RemovalNotice $Link.Name)
-    Invoke-Step "Remove link `"$($Link.FullName)`"" { Remove-SkillLink $Link }
+    $Actual = Get-LinkTarget $Link
+    if (-not $Desired.Contains($Link.Name) -and (Test-OwnedLinkTarget $Actual)) {
+      [pscustomobject]@{ Action = "removed"; Path = $Link.FullName; Source = ""; Previous = $Actual; Name = $Link.Name }
+    }
   }
-  return $Desired.Count
+}
+
+function Show-LinkPlan {
+  param([string]$TargetSkillsPath, [object[]]$Plan)
+  $Counts = @{ created = 0; updated = 0; unchanged = 0; removed = 0 }
+  if (-not $Uninstall -and -not (Test-Path -LiteralPath $TargetSkillsPath -PathType Container)) {
+    Write-Host "Plan: create skills directory $TargetSkillsPath"
+  }
+  foreach ($Entry in $Plan) {
+    $Counts[$Entry.Action]++
+    switch ($Entry.Action) {
+      created { Write-Host "Plan: create $($Entry.Path) -> $($Entry.Source)" }
+      updated { Write-Host "Plan: update $($Entry.Path) -> $($Entry.Source)" }
+      removed { Write-Host "Plan: remove $($Entry.Path)" }
+    }
+  }
+  Write-Host "Skill links in ${TargetSkillsPath}: created=$($Counts.created), updated=$($Counts.updated), unchanged=$($Counts.unchanged), removed=$($Counts.removed)"
+}
+
+function Apply-LinkPlan {
+  param([string]$TargetSkillsPath, [object[]]$Plan)
+  if (-not $Uninstall -and -not (Test-Path -LiteralPath $TargetSkillsPath -PathType Container)) {
+    Invoke-Step "Create skills directory: $TargetSkillsPath" { [void][IO.Directory]::CreateDirectory($TargetSkillsPath) }
+  }
+  foreach ($Entry in $Plan) {
+    if ($Entry.Action -in @("updated", "removed")) {
+      Invoke-Step "Remove link: $($Entry.Path)" {
+        $Existing = Get-Item -LiteralPath $Entry.Path -Force -ErrorAction SilentlyContinue
+        if (-not $Existing -or $Existing.LinkType -notin @("SymbolicLink", "Junction") -or (Get-LinkTarget $Existing) -ne $Entry.Previous) {
+          throw "Skill path changed since planning: $($Entry.Path). Rerun to see the new plan."
+        }
+        Remove-SkillLink $Existing
+      }
+      if (-not $Uninstall -and $Entry.Action -eq "removed") { Write-Host (Get-RemovalNotice $Entry.Name) }
+    }
+    if ($Entry.Action -in @("created", "updated")) {
+      Invoke-Step "Create link: $($Entry.Path)" {
+        if (Get-Item -LiteralPath $Entry.Path -Force -ErrorAction SilentlyContinue) {
+          throw "Skill path changed since planning: $($Entry.Path). Rerun to see the new plan."
+        }
+        New-Item -ItemType Junction -Path $Entry.Path -Target $Entry.Source | Out-Null
+      }
+    }
+  }
+}
+
+function Test-ClaudePluginInstalled {
+  $Record = Join-Path $ClaudeHome "plugins\installed_plugins.json"
+  if (-not (Test-Path -LiteralPath $Record -PathType Leaf)) { return $false }
+  try {
+    $Registry = Get-Content -LiteralPath $Record -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $Registry -or -not $Registry.PSObject.Properties["plugins"]) { return $false }
+    $Plugins = $Registry.plugins
+    if (-not $Plugins) { return $false }
+    $Entry = $Plugins.PSObject.Properties | Where-Object { $_.Name -ceq $ClaudePluginId } | Select-Object -First 1
+    return $Entry -and $Entry.Value -is [array] -and $Entry.Value.Count -gt 0 -and $Entry.Value[0] -is [pscustomobject]
+  } catch { return $false }
+}
+
+function Quote-PowerShellPath {
+  param([string]$Value)
+  return "'" + $Value.Replace("'", "''") + "'"
 }
 
 function Assert-ExtraNames {
@@ -292,10 +453,13 @@ function Show-Extras {
 
 $ScriptRoot = $PSScriptRoot
 if (-not $Repo) { $Repo = if (Test-Path (Join-Path $ScriptRoot "skills")) { $ScriptRoot } else { Join-Path $HOME ".rumo-engineering-skills" } }
-$Repo = [IO.Path]::GetFullPath($Repo)
+$Repo = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Repo)
 $CodexHome = if ($CodexHome) { $CodexHome } else { Join-Path $HOME ".codex" }
 $ClaudeHome = if ($ClaudeHome) { $ClaudeHome } else { Join-Path $HOME ".claude" }
 $AgentsHome = if ($AgentsHome) { $AgentsHome } else { Join-Path $HOME ".agents" }
+$CodexHome = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CodexHome)
+$ClaudeHome = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ClaudeHome)
+$AgentsHome = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($AgentsHome)
 $RepoSkills = Join-Path $Repo "skills"
 $RepoExtras = Join-Path $Repo "extras"
 $ExtraDirs = @{}
@@ -303,6 +467,11 @@ foreach ($Dir in (Get-SkillDirs $RepoExtras)) { $ExtraDirs[$Dir.Name] = $Dir.Ful
 
 $ExtraNames = @(Split-NameList $Extras)
 $RemoveExtraNames = @(Split-NameList $RemoveExtras)
+$OnlyNames = @(Split-NameList $Only)
+if ($Seen.ContainsKey("Only") -and $OnlyNames.Count -eq 0) { throw "-Only requires at least one client: codex, claude, agents." }
+foreach ($Name in $OnlyNames) {
+  if ($Name -notin @("codex", "claude", "agents")) { throw "Unknown client for -Only: $Name. Choose codex, claude, or agents." }
+}
 foreach ($Name in $ExtraNames) {
   if ($RemoveExtraNames -contains $Name) { throw "$Name was passed to both -Extras and -RemoveExtras; nothing was changed." }
 }
@@ -317,137 +486,150 @@ if ($ListExtras) {
   exit 0
 }
 
-$SyncCodex = $CodexHomeExplicit -or (Get-Command codex -ErrorAction SilentlyContinue) -or (Test-Path $CodexHome)
-$SyncClaude = $ClaudeHomeExplicit -or (Get-Command claude -ErrorAction SilentlyContinue) -or (Test-Path $ClaudeHome)
-$SyncAgents = $AgentsHomeExplicit -or (Test-Path $AgentsHome) -or (Get-Command grok -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME ".grok"))
+$SyncCodex = if ($OnlyNames.Count) { $OnlyNames -contains "codex" } else {
+  $CodexHomeExplicit -or (Get-Command codex -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $CodexHome -PathType Container)
+}
+$SyncClaude = if ($OnlyNames.Count) { $OnlyNames -contains "claude" } else {
+  $ClaudeHomeExplicit -or (Get-Command claude -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ClaudeHome -PathType Container)
+}
+$SyncAgents = if ($OnlyNames.Count) { $OnlyNames -contains "agents" } else {
+  $AgentsHomeExplicit -or (Test-Path -LiteralPath $AgentsHome -PathType Container) -or (Get-Command grok -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME ".grok"))
+}
+if (-not ($SyncCodex -or $SyncClaude -or $SyncAgents)) {
+  if ($Uninstall) { Write-Host "No supported agent client was detected; nothing to uninstall."; exit 0 }
+  throw "No supported agent client was detected; no links were changed. Pass -Only, -CodexHome, -ClaudeHome, or -AgentsHome to choose a target explicitly."
+}
+
+$ClaudePluginId = "rumo-engineering-skills@rumo-engineering-skills"
+$SkipClaudeLinks = -not $Uninstall -and $SyncClaude -and (Test-ClaudePluginInstalled)
 $TargetSkillsPaths = [System.Collections.Generic.List[string]]::new()
 if ($SyncCodex) { $TargetSkillsPaths.Add((Join-Path $CodexHome "skills")) }
-if ($SyncClaude) { $TargetSkillsPaths.Add((Join-Path $ClaudeHome "skills")) }
+if ($SyncClaude -and -not $SkipClaudeLinks) { $TargetSkillsPaths.Add((Join-Path $ClaudeHome "skills")) }
 if ($SyncAgents) { $TargetSkillsPaths.Add((Join-Path $AgentsHome "skills")) }
+if ($SkipClaudeLinks) {
+  Write-Host "Claude Code already has $ClaudePluginId installed as a plugin; skipping Claude Code skill links."
+  $OwnedClaudeLinks = @(Get-RumoLinks (Join-Path $ClaudeHome "skills") | Where-Object { Test-OwnedLinkTarget (Get-LinkTarget $_) })
+  if ($OwnedClaudeLinks.Count) {
+    Write-Host ("Existing installer links duplicate the plugin. Remove them with: powershell -NoProfile -ExecutionPolicy Bypass -File " +
+      "$(Quote-PowerShellPath $PSCommandPath) -Repo $(Quote-PowerShellPath $Repo) -ClaudeHome $(Quote-PowerShellPath $ClaudeHome) -Only claude -Uninstall")
+  }
+}
+
+$BaselineMode = if ($Baseline) { "install" } elseif ($Uninstall -or $RemoveBaseline) { "remove" } else { "refresh" }
 $BaselineScript = Join-Path $RepoSkills "rumo-coding-guidelines\scripts\baseline_block.py"
-
-# Uninstall needs neither Git nor a valid checkout, so it runs before both checks.
-if ($Uninstall) {
-  if ($TargetSkillsPaths.Count -eq 0) {
-    Write-Host "No supported agent client was detected; nothing to uninstall."
-    exit 0
+$ClaudeBaselineTarget = Join-Path $ClaudeHome "CLAUDE.md"
+$BaselineTargets = @(
+  if ($SyncCodex) { Join-Path $CodexHome "AGENTS.md" }
+  if ($SyncClaude) { $ClaudeBaselineTarget }
+)
+$BaselineWork = @()
+$BaselineMissing = @()
+foreach ($Target in $BaselineTargets) {
+  if ($Baseline -or $RemoveBaseline -or ((Test-Path -LiteralPath $Target -PathType Leaf) -and
+      (Select-String -LiteralPath $Target -Quiet -SimpleMatch -CaseSensitive -Pattern "<!-- rumo-engineering-skills:baseline:start -->", "<!-- rumo-engineering-skills:baseline:end -->"))) {
+    $BaselineWork += $Target
+  } elseif ($BaselineMode -eq "refresh" -and (-not $SkipClaudeLinks -or $Target -ne $ClaudeBaselineTarget)) {
+    $BaselineMissing += $Target
   }
-  foreach ($TargetSkillsPath in $TargetSkillsPaths) {
-    $Owned = @(Get-RumoLinks $TargetSkillsPath | Where-Object { Test-OwnedLinkTarget (Get-LinkTarget $_) })
-    foreach ($Link in $Owned) {
-      Invoke-Step "Remove link `"$($Link.FullName)`"" { Remove-SkillLink $Link }
+}
+if ($Uninstall -and $BaselineWork.Count -and -not (Test-Path -LiteralPath $BaselineScript -PathType Leaf)) {
+  Write-Host "Baseline helper not found: $BaselineScript. Remove the baseline block by hand from $($BaselineWork -join ', ')."
+  $BaselineWork = @()
+}
+if ($ProfilesRepoExplicit -or $BaselineWork.Count) { $PythonPath = Resolve-InstallerPython }
+
+# Preserve the checkout update order. Uninstall also works without Git or the checkout.
+if (-not $Uninstall) {
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    throw "Git is required. Install it (Windows: winget install --id Git.Git; macOS: xcode-select --install; Linux: your package manager), then rerun. Nothing was changed."
+  }
+  if (Test-Path -LiteralPath $RepoSkills -PathType Container) { Assert-ExtraNames }
+  if (Test-Path -LiteralPath (Join-Path $Repo ".git")) {
+    if (-not $NoPull) {
+      if ($DryRun) { Write-Host "+ git -C `"$Repo`" pull --ff-only" }
+      else {
+        Invoke-Step "git pull --ff-only: $Repo" {
+          git -C $Repo pull --ff-only
+          if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only failed." }
+        }
+        $PullCompleted = $true
+      }
     }
-    $Verb = if ($DryRun) { "would be removed" } else { "removed" }
-    Write-Host "$($Owned.Count) skill links $Verb from $TargetSkillsPath"
-  }
-  $BaselineTargets = @()
-  if ($SyncCodex) { $BaselineTargets += Join-Path $CodexHome "AGENTS.md" }
-  if ($SyncClaude) { $BaselineTargets += Join-Path $ClaudeHome "CLAUDE.md" }
-  if ($BaselineTargets -and -not (Get-Command py, python3, python -ErrorAction SilentlyContinue)) {
-    Write-Host "Python 3 was not found; remove any rumo-engineering-skills:baseline block from $($BaselineTargets -join ', ') by hand."
-  }
-  else {
-    foreach ($Target in $BaselineTargets) { [void](Sync-BaselineBlock $Target "remove") }
-  }
-  if ($DryRun) {
-    Write-Host "Dry run finished; nothing was changed."
-    exit 0
-  }
-  Write-Host "Rumo skills uninstalled."
-  Write-Host "Kept: the repository at $Repo, ~/.rumo-engineering-skills/config.json, and any project profiles. Delete them by hand if you no longer need them."
-  exit 0
-}
-
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-  throw "Git is required. Install it (Windows: winget install --id Git.Git; macOS: xcode-select --install; Linux: your package manager), then rerun. Nothing was changed."
-}
-if (Test-Path $RepoSkills) { Assert-ExtraNames }
-
-if (Test-Path (Join-Path $Repo ".git")) {
-  if (-not $NoPull) {
-    Invoke-Step "git -C `"$Repo`" pull --ff-only" {
-      git -C $Repo pull --ff-only
-      if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only failed." }
+  } elseif (-not (Test-Path -LiteralPath $RepoSkills -PathType Container)) {
+    $Parent = Split-Path -Parent $Repo
+    if ($DryRun) {
+      Write-Host "+ New-Item -ItemType Directory -Force -Path `"$Parent`""
+      Write-Host "+ git clone `"$Remote`" `"$Repo`""
+      Write-Host "Dry-run stopped after previewing clone."
+      exit 0
     }
-    $PullCompleted = -not $DryRun
+    if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
+      Invoke-Step "Create repository parent directory: $Parent" { [void][IO.Directory]::CreateDirectory($Parent) }
+    }
+    Invoke-Step "git clone: $Repo" {
+      git clone $Remote $Repo
+      if ($LASTEXITCODE -ne 0) { throw "git clone failed." }
+    }
   }
-} elseif (-not (Test-Path (Join-Path $Repo "skills"))) {
-  $Parent = Split-Path -Parent $Repo
-  Invoke-Step "New-Item -ItemType Directory -Force -Path `"$Parent`"" { New-Item -ItemType Directory -Force -Path $Parent | Out-Null }
-  Invoke-Step "git clone `"$Remote`" `"$Repo`"" {
-    git clone $Remote $Repo
-    if ($LASTEXITCODE -ne 0) { throw "git clone failed." }
+  $CurrentStep = "Check selected skills and plan link changes"
+  if (-not (Test-Path -LiteralPath $RepoSkills -PathType Container)) { throw "Skills directory not found: $RepoSkills" }
+  if ($BaselineWork.Count -and -not (Test-Path -LiteralPath $BaselineScript -PathType Leaf)) {
+    throw "Baseline helper not found: $BaselineScript; no skill links were changed."
   }
-  if ($DryRun) { Write-Host "Dry-run stopped after previewing clone."; exit 0 }
+  $CoreDirs = @(Get-ChildItem -LiteralPath $RepoSkills | Where-Object { $_.Name -like "rumo-*" } | Sort-Object Name)
+  if ($TargetSkillsPaths.Count -and -not $CoreDirs.Count) { throw "No default skill directories found in $RepoSkills." }
+  $ExtraDirs = @{}
+  foreach ($Dir in (Get-SkillDirs $RepoExtras)) { $ExtraDirs[$Dir.Name] = $Dir.FullName }
+  Assert-ExtraNames
 }
 
-if (-not (Test-Path $RepoSkills)) { throw "Skills directory not found: $RepoSkills" }
-Invoke-SkillValidation $Repo
-
-if (($Baseline -or $RemoveBaseline) -and -not (Test-Path $BaselineScript -PathType Leaf)) {
-  throw "Baseline helper not found: $BaselineScript; nothing was changed."
+$CurrentStep = "Check selected skills and plan link changes"
+$LinkPlans = [ordered]@{}
+foreach ($TargetSkillsPath in $TargetSkillsPaths) {
+  if (-not $LinkPlans.Contains($TargetSkillsPath)) { $LinkPlans[$TargetSkillsPath] = @(Get-LinkPlan $TargetSkillsPath) }
 }
-
-$CoreDirs = @(Get-SkillDirs $RepoSkills)
-$ExtraDirs = @{}
-foreach ($Dir in (Get-SkillDirs $RepoExtras)) { $ExtraDirs[$Dir.Name] = $Dir.FullName }
-Assert-ExtraNames
+$CurrentStep = ""
 
 if ($ProfilesRepoExplicit) {
   $ProfileConfig = Join-Path $Repo "skills\rumo-project-profile\scripts\profile_config.py"
-  $ProfileArgs = @("--profiles-repo", $ProfilesRepo, "--dry-run")
-  if (Get-Command py -ErrorAction SilentlyContinue) { & py -3 $ProfileConfig @ProfileArgs }
-  elseif (Get-Command python3 -ErrorAction SilentlyContinue) { & python3 $ProfileConfig @ProfileArgs }
-  elseif (Get-Command python -ErrorAction SilentlyContinue) { & python $ProfileConfig @ProfileArgs }
-  else { throw "Python 3 is required to configure the profiles repository. $PythonInstallHint No skill links were changed." }
-  if ($LASTEXITCODE -ne 0) { throw "Profiles repository configuration failed; no skill links were changed." }
+  Invoke-Step "Validate profiles repository: $ProfilesRepo" {
+    & $PythonPath $ProfileConfig --profiles-repo $ProfilesRepo --dry-run
+    if ($LASTEXITCODE -ne 0) { throw "Profiles repository configuration failed; no skill links were changed." }
+  }
 }
-
-if ($TargetSkillsPaths.Count -eq 0) {
-  throw "No supported agent client was detected; no links were changed. Pass -CodexHome, -ClaudeHome, or -AgentsHome to choose a target explicitly."
+foreach ($TargetSkillsPath in $LinkPlans.Keys) { Show-LinkPlan $TargetSkillsPath $LinkPlans[$TargetSkillsPath] }
+if (-not $DryRun) {
+  if ($ProfilesRepoExplicit) {
+    Invoke-Step "Configure profiles repository: $ProfilesRepo" { Sync-ProfilesRepo }
+  }
+  foreach ($TargetSkillsPath in $LinkPlans.Keys) { Apply-LinkPlan $TargetSkillsPath $LinkPlans[$TargetSkillsPath] }
 }
-Assert-SkillLinksSafe $TargetSkillsPaths
-if ($ProfilesRepoExplicit -and -not $DryRun) {
-  if (Get-Command py -ErrorAction SilentlyContinue) { & py -3 $ProfileConfig --profiles-repo $ProfilesRepo }
-  elseif (Get-Command python3 -ErrorAction SilentlyContinue) { & python3 $ProfileConfig --profiles-repo $ProfilesRepo }
-  else { & python $ProfileConfig --profiles-repo $ProfilesRepo }
-  if ($LASTEXITCODE -ne 0) { throw "Profiles repository configuration failed; no skill links were changed." }
+if (-not $Uninstall -and -not $OnlyNames.Count) {
+  if (-not $SyncCodex) { Write-Host "Codex was not detected; skipping." }
+  if (-not $SyncClaude) { Write-Host "Claude Code was not detected; skipping." }
+  if (-not $SyncAgents) { Write-Host "A shared agent client was not detected; skipping." }
 }
-$LinkedCounts = [ordered]@{}
-foreach ($TargetSkillsPath in $TargetSkillsPaths) {
-  $LinkedCounts[$TargetSkillsPath] = Sync-SkillLinks $TargetSkillsPath
-}
-if (-not $SyncCodex) { Write-Host "Codex was not detected; skipping." }
-if (-not $SyncClaude) { Write-Host "Claude Code was not detected; skipping." }
-if (-not $SyncAgents) { Write-Host "A shared agent client was not detected; skipping." }
-
-$BaselineMode = if ($Baseline) { "install" } elseif ($RemoveBaseline) { "remove" } else { "refresh" }
-$BaselineMissing = [System.Collections.Generic.List[string]]::new()
-$BaselineTargets = [System.Collections.Generic.List[string]]::new()
-if ($SyncCodex) { $BaselineTargets.Add((Join-Path $CodexHome "AGENTS.md")) }
-if ($SyncClaude) { $BaselineTargets.Add((Join-Path $ClaudeHome "CLAUDE.md")) }
-foreach ($Target in $BaselineTargets) {
-  if ((Sync-BaselineBlock $Target $BaselineMode) -eq "absent" -and $BaselineMode -eq "refresh") { $BaselineMissing.Add($Target) }
-}
+foreach ($Target in $BaselineWork) { [void](Sync-BaselineBlock $Target $BaselineMode) }
 
 if ($DryRun) {
   Write-Host "Dry run finished; nothing was changed."
   exit 0
 }
-Write-Host "Rumo skills installation completed."
-foreach ($TargetSkillsPath in $LinkedCounts.Keys) {
-  Write-Host "$($LinkedCounts[$TargetSkillsPath]) skills linked in $TargetSkillsPath"
+if ($Uninstall) {
+  Write-Host "Rumo skills uninstalled."
+  Write-Host "Kept: the repository at $Repo, ~/.rumo-engineering-skills/config.json, and any project profiles. Delete them by hand if you no longer need them."
+  exit 0
 }
+Write-Host "Rumo skills installation completed."
 Write-Host "Repository: $Repo"
 if (-not [string]::Equals($Repo, [IO.Path]::GetFullPath($ScriptRoot), [StringComparison]::OrdinalIgnoreCase)) {
   Write-Host "Recommended: set RUMO_SKILLS_REPO=$Repo so later runs from another copy of this script use the same checkout."
 }
-Write-Host 'Next: start a new agent session, then run /rumo-setup (Claude Code) or $rumo-setup (Codex) to choose agents, models, and reasoning effort.'
 if ($ProfilesRepo) { Write-Host "Project profiles: $ProfilesRepo" }
-else { Write-Host "Optional: set RUMO_SKILL_PROFILES_REPO to a private profiles checkout." }
 if ($BaselineMissing.Count -gt 0) {
   Write-Host "Optional: rerun with -Baseline to keep the core rules always on in $($BaselineMissing -join ', '); see README."
 }
 if ($Baseline -and $SyncAgents) {
   Write-Host "Clients reading only the shared agents directory have no user-level instruction file here; paste skills\rumo-coding-guidelines\references\agents-snippet.md into their instructions by hand."
 }
+Write-Host 'Next: start a new session in your agent client; the installed skills load automatically.'

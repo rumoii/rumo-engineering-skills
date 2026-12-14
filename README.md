@@ -26,16 +26,16 @@
 
 一套精简的工程技能，适用于 Claude Code、Codex 以及其他能加载 `SKILL.md` 目录的 agent。
 
-不需要先学工程规范：装上之后，agent 会先问清需求，改完拿证据验证；遇到删库、删文件、改服务器这类操作，会先停下来确认。
+不需要先学工程规范：装上之后，需求不清时 agent 会先问清楚，清楚就直接动手；改完拿证据验证；遇到删库、删文件、改服务器这类操作，会先停下来确认。
 
 ## 亮点
 
-- **团队实战出来的。** 我所在公司的研发部门自 2026 年 6 月起有数十人日常使用这套技能，他们用的是加入了具体业务内容的定制版；这里是去掉业务内容的通用版。技能里不含任何公司、产品、主机或部署信息，私有信息放在本地 [项目 Profile](#进阶) 里。文档中文优先，另有完整英文版。
+- **团队实战出来的。** 我所在公司的研发部门自 2026 年 6 月起有数十人日常使用这套技能，他们用的是加入了具体业务内容的定制版；这里是去掉业务内容的通用版。技能里不含任何公司、产品、主机或部署信息，私有信息放在本地 [项目 Profile](#进阶) 里。文档中文优先：README 有英文版，新手指南和更新记录目前只有中文。
 - **用评测说话，不靠自述。** 在 Claude Code 和 Codex 上评测会不会根据一句普通的话选中技能，在 Claude Code 上还评测选中后做得对不对。增删技能或改了描述，推送前要在真实客户端上跑受影响的选用用例做[验收](CONTRIBUTING.md#acceptance-before-push)；技能正文的规则好不好用，看实际开发中的反馈。用例都在 [`evals/`](evals/)。
-- **危险操作有刹车。** 删库、删文件、改服务器、碰生产环境之前，先只读确认目标和影响范围，备份和回滚准备好、你明确同意后才写。这些是写给 agent 的规则，不是拦截机制；要硬性限制，请用客户端自己的权限设置。
+- **危险操作有刹车。** 删库、删文件、改服务器、碰生产环境之前，先只读确认目标和影响范围，准备好恢复手段、你明确同意后才动；删文件只删你点名的、能重新生成或能从 Git 找回的，超出这个范围先停下来问你。这些是写给 agent 的规则，不是拦截机制；要硬性限制，请用客户端自己的权限设置。
 - **小事不折腾。** 改一行文案不写计划、不做评审，改完跑最相关的检查就交付。每条技能描述不超过 100 词，由校验器把关，常驻上下文的开销很小。
-- **验证一次，以后照着做。** 项目验证配方把“怎么启动、点哪里、看到什么算成功”写下来，并实际跑通一次。下一个 agent 不用重新摸索，改完直接照着验证真实功能。
-- **跨客户端，能协作。** 同一套技能可以装进 Claude Code、Codex 和其他读 `SKILL.md` 的客户端；还能把任务交给本机的另一个 CLI 或模型去执行，或者请你配置的几个模型同时独立评审同一份改动；agent 自己也评一遍，逐条对照代码核实后合并成一份报告，注明每条问题是哪几个模型提出的。
+- **验证一次，以后照着做。** 项目验证配方把“怎么启动、点哪里、看到什么算成功”写下来，并实际跑通一次。项目里有了配方，下一个 agent 不用重新摸索，改完直接照着验证真实功能。
+- **跨客户端，能协作。** 同一套技能可以装进 Claude Code、Codex 和其他读 `SKILL.md` 的客户端；还能把任务交给本机的另一个 CLI 或模型去执行，或者请你配置的几个模型同时独立评审同一份改动；agent 自己也评一遍，逐条对照代码核实后合并成一份报告，注明每条问题是哪几个模型提出的。派活和外部评审目前只支持 Windows 和 Linux/WSL。
 
 ## 装上之后有什么不同
 
@@ -76,6 +76,16 @@
 
 ## 快速开始
 
+### 一条命令安装（需要 Node.js）
+
+不用 clone，想马上试用时用这种方式：
+
+```bash
+npx skills add rumoii/rumo-engineering-skills -g
+```
+
+它会下载开源的 `skills` 命令行工具，把默认技能复制到 `~/.agents/skills`（Codex 和其他读这个目录的客户端会加载），并在 `~/.claude/skills` 里建指向它们的链接。不装扩展，也不写常驻基线；只用 Claude Code、又想要常驻基线时，改用下面的插件。更新用 `npx skills update -g`。卸载用 `npx skills remove -g`，在列表里选 `rumo-*`，或者点名删，例如 `npx skills remove -g rumo-clarify -y`；不要加 `--all`，它会把其他来源的技能一起删掉。同一台机器只选一种安装方式，否则技能会出现两次。
+
 ### Claude Code 插件
 
 只用 Claude Code 时推荐这种方式，不需要 clone。在会话里执行，然后开一个新会话（需要 Claude Code 2.1.275 或更高版本）：
@@ -91,26 +101,26 @@ claude plugin marketplace add rumoii/rumo-engineering-skills
 claude plugin install rumo-engineering-skills@rumo-engineering-skills
 ```
 
-插件里的技能名带前缀，例如 `/rumo-engineering-skills:rumo-clarify`。插件只对 Claude Code 生效，不含扩展；其他客户端用安装器。同一台机器只选一种方式：安装器已经把技能链接进 `~/.claude/skills` 时再装插件，每个技能都会出现两次。
+插件里的技能名带前缀，例如 `/rumo-engineering-skills:rumo-clarify`。插件只对 Claude Code 生效，不含扩展；其他客户端用安装器。同一台机器只选一种方式：安装器已经把技能链接进 `~/.claude/skills` 时再装插件，每个技能都会出现两次，这时运行 `.\install.ps1 -Only claude -Uninstall`（`./install.sh --only claude --uninstall`）删掉安装器的链接。先装了插件再跑安装器时，安装器会自动跳过 Claude Code。
 
 ### 让 AI 帮你安装
 
-用 Codex 或其他客户端时，把下面这段提示词发给你的 agent，它会先预演、再安装，并告诉你改了什么：
+用 Codex 或其他客户端时，把下面这段提示词发给你的 agent，它会先预演、再安装，并告诉你装到了哪、怎么卸载：
 
 ```text
 按 https://github.com/rumoii/rumo-engineering-skills 的 README 安装这套技能。
-1. 本地没有就先 clone，然后用 --dry-run(Windows 用 -DryRun)运行安装器，把它会改动的内容告诉我。
-2. 不带 --baseline 正式运行安装器，告诉我链接了哪些客户端。
-3. 写入我的用户级 CLAUDE.md 或 AGENTS.md 之前先问我；我同意了，才带 --baseline(-Baseline)重跑，并把加进去的内容给我看。
-4. 列出改动过的文件，并提醒我开新会话。
-5. 提醒我在新会话里运行 rumo-setup，选择多模型评审和委派用的 agent、模型和思考强度。
+1. 先看我装了哪些 agent 客户端（Claude Code、Codex 等），告诉我会装给哪些。
+2. 本地没有就先 clone，然后用 --dry-run(Windows 用 -DryRun)运行安装器，把它会改动的内容告诉我。
+3. 不带 --baseline 正式运行安装器。只用安装器建立链接，不要手动复制、删除或改动别处装的技能。
+4. 写入我的用户级 CLAUDE.md 或 AGENTS.md 之前先问我；我同意了，才带 --baseline(-Baseline)重跑，并把加进去的内容给我看。
+5. 告诉我技能装到了哪些目录、改了哪些文件、以后怎么卸载，并提醒我开新会话。
 ```
 
 AI 没收到这段提示词、只按 README 安装时，也遵守同一条规则：没有用户明确同意，绝不加 `--baseline` 或 `-Baseline`，因为它会改用户自己的说明文件。
 
 ### 用安装器安装
 
-需要 Git 和 Python 3，不需要管理员权限。`-ExecutionPolicy Bypass` 只对这一次运行生效，不改系统设置。后文的 Windows 命令简写成 `.\install.ps1 ...`；系统禁止运行脚本时，照这里写成 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 ...`。
+需要 Git，不需要管理员权限。链接技能不需要 Python；只有写常驻基线或配置 Profile 仓库时才需要 Python 3.11 或更高版本，安装器会跳过 Windows 商店的 `python` 占位程序，找不到能用的解释器时用 `-Python <路径>`（`--python <路径>`）指定。`-ExecutionPolicy Bypass` 只对这一次运行生效，不改系统设置。后文的 Windows 命令简写成 `.\install.ps1 ...`；系统禁止运行脚本时，照这里写成 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 ...`。
 
 ```powershell
 git clone https://github.com/rumoii/rumo-engineering-skills.git
@@ -124,7 +134,7 @@ cd rumo-engineering-skills
 ./install.sh --no-pull
 ```
 
-安装器先校验仓库，再把默认技能链接到检测到的每个客户端（Codex、Claude Code 和共享的 `~/.agents` 目录）。它只管理 `rumo-*` 链接，不动其他技能。成功时每个客户端会输出一行 `<数量> skills linked in <目录>`，最后一行以 `Next:` 开头。装完开一个新会话，让客户端重新加载技能列表。
+安装器先检查要装的技能目录，再把默认技能链接到检测到的每个客户端（Codex、Claude Code 和共享的 `~/.agents` 目录）；只想装给其中几个时加 `-Only codex,claude`（`--only codex,claude`），可选 `codex`、`claude`、`agents`。它只管理 `rumo-*` 链接，不动其他技能。每个客户端会输出一行 `Skill links in <目录>: created=…, updated=…, unchanged=…, removed=…`；同一版本重跑时只有 `unchanged`。最后一行以 `Next:` 开头。装完开一个新会话，让客户端重新加载技能列表。
 
 ### 第一次配置 agent（可选）
 
@@ -142,9 +152,9 @@ agent 可以调用你本机装的其他 AI 编程工具，请它们独立复查�
 
 | 客户端 | 安装方式 | 验证程度 |
 | --- | --- | --- |
-| Claude Code | 插件或安装器 | 安装、加载、自动选用评测、行为评测（含跨技能用例） |
-| Codex | 安装器 | 安装、加载、自动选用评测 |
-| 其他读取 `~/.agents/skills` 的客户端 | 安装器 + 共享目录 | 只验证过安装和加载 |
+| Claude Code | 插件、`npx skills` 或安装器 | 安装、加载、自动选用评测、行为评测（含跨技能用例） |
+| Codex | `npx skills` 或安装器 | 安装、加载、自动选用评测 |
+| 其他读取 `~/.agents/skills` 的客户端 | `npx skills` 或安装器 + 共享目录 | 只验证过安装和加载 |
 
 点名调用成功只说明客户端加载了技能，不说明它会根据自然语言自动选中技能。其他客户端的接入方式见[新手指南](GETTING_STARTED.md#其他客户端)。外部 agent 的 `start` / `resume` 目前只支持 Windows 和 Linux/WSL；其他平台（包括 macOS）只能查看已有运行记录，安装技能不代表可以使用这些外部运行功能。
 
@@ -171,7 +181,7 @@ agent 可以调用你本机装的其他 AI 编程工具，请它们独立复查�
 | `rumo-prose` | 保留全部事实的注释、报错、日志、界面文案、文档与 agent 文件 |
 | `rumo-frontend` | 前端页面开发与新界面设计、可访问性检查、本地开发服务排障、按需采集浏览器证据 |
 | `rumo-explain` | 用大白话讲清本仓库某块代码怎么工作、为什么这么设计：先给最短的完整答案，“为什么”从 git 历史和决策记录里找证据，只读 |
-| `rumo-handoff` | 为每个项目维护一张给你看的进度卡片，写清该你做什么、凭什么算完成、哪些决定是你定的。说“收尾”时核对并更新进度和计划，清理本任务开的终端和能证明安全的工作树，只请你确认本轮新增或下一步依赖的未确认决定。你要求交接文档，或接收方仅靠现有材料接不上时，写一份自包含的文档并接入现有导航。新会话里问“汇报一下当前进度、下一步做什么”时，读取本项目最近的 Claude Code、Codex 和 Kimi Code 会话记录并对照仓库状态，先给核实后的结论 |
+| `rumo-handoff` | 为每个项目维护一张给你看的进度卡片；说“收尾”时核对进度、清理本任务开的东西；新会话里问进度时，读最近的会话记录并对照仓库，先给核实后的结论 |
 | `rumo-project-profile` | 为其他技能解析和校验私有项目 Profile |
 | `rumo-reflect` | 复盘当前会话的反复错误与纠正，逐条讨论该固化到哪里，你批准后才改 |
 | `rumo-setup` | 首次或随时配置多模型评审和默认委派用的 CLI、模型与思考强度，保存前逐条只读探测 |
@@ -231,7 +241,7 @@ agent 可以调用你本机装的其他 AI 编程工具，请它们独立复查�
 
 安装器只会写这几处：客户端技能目录里的 `rumo-*` 链接；你同意后写入 `CLAUDE.md`、`AGENTS.md` 的基线标记块；以及用 `-ProfilesRepo` 时保存的 `~/.rumo-engineering-skills/config.json`。
 
-**更新。** 安装器：去掉 `-NoPull`（`--no-pull`）重跑 `.\install.ps1` 或 `./install.sh`，它会先 `git pull --ff-only` 拉取最新版本，再重新链接，已装的扩展和基线会保留，然后开新会话。如果 pull 成功而后续校验或安装失败，安装器会额外警告现有链接可能已经提供新内容；这不表示仓库已回滚。插件：先执行 `claude plugin marketplace update rumo-engineering-skills`，再执行 `claude plugin update rumo-engineering-skills@rumo-engineering-skills`，然后开新会话。已装的插件只在发版提升 `version` 后才会更新；每版改了什么见 [CHANGELOG.md](CHANGELOG.md)。安装器装的是指向本仓库的链接，想固定在某个版本时，在仓库目录执行 `git checkout v0.9.0` 这类发版标签，再加 `-NoPull`（`--no-pull`）重跑安装器；回到最新版本时先 `git checkout main`，再不带 `-NoPull` 重跑。
+**更新。** 安装器：去掉 `-NoPull`（`--no-pull`）重跑 `.\install.ps1` 或 `./install.sh`，它会先 `git pull --ff-only` 拉取最新版本，再只改有变化的链接，已装的扩展和基线会保留，然后开新会话。中途失败时，安装器会列出已完成的步骤和失败的那一步；如果 pull 已经成功，还会警告现有链接可能已经提供新内容，这不表示仓库已回滚。插件：先执行 `claude plugin marketplace update rumo-engineering-skills`，再执行 `claude plugin update rumo-engineering-skills@rumo-engineering-skills`，然后开新会话。已装的插件只在发版提升 `version` 后才会更新；每版改了什么见 [CHANGELOG.md](CHANGELOG.md)。安装器装的是指向本仓库的链接，想固定在某个版本时，在仓库目录执行 `git checkout v0.9.0` 这类发版标签，再加 `-NoPull`（`--no-pull`）重跑安装器；回到最新版本时先 `git checkout main`，再不带 `-NoPull` 重跑。
 
 **卸载。** 安装器：可以先加 `-DryRun`（`--dry-run`）看会删什么，再运行 `.\install.ps1 -Uninstall` 或 `./install.sh --uninstall`。卸载只删除指向本仓库的 `rumo-*` 链接和常驻基线，不碰其他来源的技能；clone 下来的仓库、`~/.rumo-engineering-skills/config.json` 和项目 Profile 都会保留，不再需要时手动删除。插件：执行 `claude plugin uninstall rumo-engineering-skills@rumo-engineering-skills`，然后开新会话。
 
@@ -264,17 +274,17 @@ Profile 是可选的，不是使用技能的前提。仓库名称、组件清单
 
 ```powershell
 py -3 scripts\verify_skills.py
-py -3 -m unittest discover -s scripts\tests -p "test_*.py"
+py -3 scripts\run_tests.py
 py -3 scripts\run_auxiliary_tests.py
 ```
 
 ```bash
 python3 scripts/verify_skills.py
-python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 scripts/run_tests.py
 python3 scripts/run_auxiliary_tests.py
 ```
 
-Windows 没有 `py` 启动器时改用 `python`。`install.sh` 的测试只在 Linux、macOS 或 WSL 中运行，在 Windows 上会被跳过。校验器检查命名、frontmatter、界面元数据、相对链接、按默认与扩展分组的目录清单、默认技能篇幅、description 长度、技能内脚本路径、触发用例覆盖、多余的许可文件、JSON 语法、疑似密钥和被跟踪的凭据文件。如需拦截私有词汇，把词条写入 `~/.rumo-engineering-skills/forbidden-terms.txt`（或 `RUMO_FORBIDDEN_TERMS_FILE` 指定的文件），每行一个，正则以 `re:` 开头；该文件不要放进仓库。
+Windows 没有 `py` 启动器时改用能用的 Python 的完整路径。`run_tests.py` 给测试准备干净的临时用户目录、空的 Git 配置和仓库外的临时目录，并去掉 `RUMO_*`、`GIT_*` 变量，本机环境不影响结果；参数会原样传给 `unittest`，例如只跑一个测试模块。`install.sh` 的测试只在 Linux、macOS 或 WSL 中运行，在 Windows 上会被跳过。校验器检查命名、frontmatter、界面元数据、相对链接、按默认与扩展分组的目录清单、默认技能篇幅、description 长度、技能内脚本路径、触发用例覆盖、多余的许可文件、JSON 语法、疑似密钥和被跟踪的凭据文件。如需拦截私有词汇，把词条写入 `~/.rumo-engineering-skills/forbidden-terms.txt`（或 `RUMO_FORBIDDEN_TERMS_FILE` 指定的文件），每行一个，正则以 `re:` 开头；该文件不要放进仓库。
 
 这些命令检查的是仓库，不是安装结果。安装结果的检查方法见[新手指南](GETTING_STARTED.md#2-验证安装)。
 
