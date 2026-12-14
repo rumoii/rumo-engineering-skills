@@ -10,6 +10,7 @@ orca skills get orchestration
 ## Launch
 
 - Give each writer its own worktree and start the agent in the same command: Orca's worktree creation takes the base branch, the agent with its model and effort, and the opening prompt. Record the base commit. For a worktree that already exists, launch the agent into it instead.
+- When the work belongs in a plain folder that no Orca workspace covers, such as a prototype directory outside the repository, do not register that folder as a new Orca project or repository on your own: that changes the user's Orca setup. Ask first, or run the agent there through `agent_run.py open` instead.
 - Keep the prompt to one line that points at the brief, such as "Read the brief at <path> and follow it exactly. Do not commit or push." The brief lives outside the repository.
 - A new worktree lacks ignored dependencies such as `node_modules`. The brief says where they come from, such as a link to the main checkout or the repository's setup step, and forbids installing them; the user picks which per project.
 - The Orca route needs no adapter, so it can start a CLI that `agent_run.py` cannot, such as Kimi.
