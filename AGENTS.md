@@ -21,7 +21,7 @@ Commits and pushes follow `skills/rumo-git-commit/SKILL.md` and repository-local
 ## Skill Language Policy
 
 - In `skills/*/SKILL.md` and `extras/*/SKILL.md`, write frontmatter `description` and the Markdown body in English. Clients select skills from frontmatter `name` and `description` only, so keep both self-sufficient.
-- `agents/openai.yaml` in each skill is optional Codex UI metadata; other clients ignore it. Keep `interface.display_name` in English only. Keep `interface.short_description` in Chinese so the skill list can show an English name with a Chinese explanation. Prefer English for `interface.default_prompt`.
+- `agents/openai.yaml` in each skill is Codex UI metadata that other clients ignore. It is optional, except that a manual-only skill must set `policy.allow_implicit_invocation: false` there as well as `disable-model-invocation: true` in `SKILL.md`. Keep `interface.display_name` in English only. Keep `interface.short_description` in Chinese so the skill list can show an English name with a Chinese explanation. Prefer English for `interface.default_prompt`.
 - Preserve Chinese only when it is required as literal product data, such as UI text, branch/product labels, user trigger phrases, commit-message requirements, or examples that must intentionally produce Simplified Chinese output.
 - Reference files under each skill's `references/` may keep Chinese source material, scanned product text, and UI/business examples when translating them would reduce their value as product evidence.
 
@@ -35,13 +35,13 @@ Which rule above a machine check enforces. When a rule marked "none" or "partial
 | Private project facts stay in profiles | none |
 | Bundled scripts resolve from the skill directory | `verify_skills.py` checks backticked local script paths and sibling script files or directories in skill Markdown, including default-to-extra dependencies (partial) |
 | Installed skills from other sources are preserved | `scripts/tests/test_install_ps1.py`, `test_install_sh.py` (unrelated directories and foreign links) |
-| Frontmatter, metadata, links, catalog well formed | `verify_skills.py` |
+| Frontmatter, metadata, links, catalog well formed | `verify_skills.py` (partial: inline links only, not reference-style or angle-bracket links; `openai.yaml` checks the quoted interface fields it knows, not misplaced keys) |
 | Installers work | `scripts/tests/test_install_ps1.py`, `test_install_sh.py` |
 | Description changes get a real-client trigger run | none (`CONTRIBUTING.md` acceptance) |
 | No credentials or private keys committed | `verify_skills.py` credential-file and key/token patterns |
 | Explicit stop conditions | Reviewed through actual use and `rumo-reflect`; only irreversible or unauthorized actions qualify for wording pins |
 | No attribution notes; no license files in skills | license files: `verify_skills.py`; attribution: none |
-| A default skill never links to an extra | `verify_skills.py` link check |
-| `display_name` English, `short_description` Chinese | `verify_skills.py` metadata check |
+| A default skill never links to an extra | `verify_skills.py` link check (partial: inline links only) |
+| `display_name` English, `short_description` Chinese | `verify_skills.py` metadata check (heuristic: ASCII letters, and at least one CJK character) |
 | `SKILL.md` description and body in English | none |
 | Rules guarding irreversible or unauthorized actions | Selected sentences in `scripts/tests/test_skill_rules.py`; new rules are unpinned by default |

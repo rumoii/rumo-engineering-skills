@@ -208,7 +208,7 @@ Installed extras stay installed when you rerun the installer without options.
 
 ## Always-On Baseline
 
-Clients load a skill only when its description matches the request, so a small edit can skip the baseline rules in `rumo-coding-guidelines`, and one skill may not bring in the next. The installer can keep the core rules, the risk gate, and a table of which skill fits which situation in the user-level instruction file of each detected client: `CLAUDE.md` in the Claude Code home and `AGENTS.md` in the Codex home. The block sits between `rumo-engineering-skills:baseline` markers, and nothing outside them changes.
+Clients load a skill only when its description matches the request, so a small edit may load no skill at all. The always-on baseline is a short block of core rules (the risk gate, doing only what was asked, real checks before claiming done, naming the source of each claim, deciding small things without asking, and at most three questions at a time) that applies in every session; skills are still chosen by their descriptions. Claude Code plugin users need to do nothing: the plugin adds the block at the start of every session. With the installer, it can keep the block in the user-level instruction file of each detected client: `CLAUDE.md` in the Claude Code home and `AGENTS.md` in the Codex home. The block sits between `rumo-engineering-skills:baseline` markers, and nothing outside them changes.
 
 <details>
 <summary>Add, update, and remove</summary>
@@ -223,7 +223,7 @@ Clients load a skill only when its description matches the request, so a small e
 ./install.sh --no-pull --remove-baseline
 ```
 
-Later runs without options keep the block current, and when it is absent they end with a one-line reminder. Plugin users and other clients are offered the block the first time they run `rumo-setup`, which writes the current client's user-level instruction file without a clone and asks for that file's path in a client other than Claude Code or Codex. You can also run the helper directly, for example `python3 skills/rumo-coding-guidelines/scripts/baseline_block.py --target ~/.claude/CLAUDE.md --install`, or paste the block from [agents-snippet.md](skills/rumo-coding-guidelines/references/agents-snippet.md) by hand.
+Later runs without options keep the block current, and when it is absent they end with a one-line reminder. Do not also write it into Claude Code when the plugin is installed, or the block appears twice. Other clients are offered the block the first time they run `rumo-setup`, which writes the current client's user-level instruction file without a clone and asks for that file's path in a client other than Claude Code or Codex. You can also run the helper directly, for example `python3 skills/rumo-coding-guidelines/scripts/baseline_block.py --target ~/.claude/CLAUDE.md --install`, or paste the block from [agents-snippet.md](skills/rumo-coding-guidelines/references/agents-snippet.md) by hand.
 
 </details>
 

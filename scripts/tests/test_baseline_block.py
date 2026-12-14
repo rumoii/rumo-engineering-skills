@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +20,34 @@ SCRIPT = (
 )
 START = "<!-- rumo-engineering-skills:baseline:start -->"
 END = "<!-- rumo-engineering-skills:baseline:end -->"
+
+
+class PluginHookTests(unittest.TestCase):
+    def test_session_start_prints_installer_snippet(self) -> None:
+        root = SCRIPT.parents[3]
+        config = json.loads((root / "hooks/hooks.json").read_text(encoding="utf-8"))
+        group, = config["hooks"]["SessionStart"]
+        self.assertNotIn("matcher", group)
+        hook, = group["hooks"]
+        self.assertEqual(hook["type"], "command")
+        shell = shutil.which("sh")
+        git = shutil.which("git")
+        if not shell and os.name == "nt" and git:
+            # Git for Windows often exposes only cmd/git.exe on PATH.
+            shell = shutil.which("sh", path=str(Path(git).parents[1] / "bin"))
+        if not shell:
+            shell = shutil.which("bash")
+            if shell and os.name == "nt" and Path(shell).parent.name.lower() == "system32":
+                shell = None  # WSL launcher, not a native shell for Windows paths.
+        if not shell:
+            self.skipTest("No POSIX sh or bash available to run the SessionStart hook")
+        output = subprocess.check_output(
+            [shell, "-c", hook["command"]], cwd=SCRIPT.parent,
+            env={**os.environ, "CLAUDE_PLUGIN_ROOT": root.as_posix()}, encoding="utf-8",
+        )
+        lines = runpy.run_path(str(SCRIPT))["snippet_lines"]()
+        self.assertTrue(lines)
+        self.assertEqual(output, "\n".join(lines) + "\n")
 
 
 class BaselineBlockTests(unittest.TestCase):

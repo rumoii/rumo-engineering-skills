@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -26,6 +27,16 @@ def frontmatter(path: Path) -> dict[str, str]:
 
 def tags(case: Path) -> str:
     return frontmatter(case / "prompt.md").get("tags", "")
+
+
+def grader_pattern(case: str, grader: str, field: str = "pattern") -> re.Pattern:
+    fields = frontmatter(EVALS_ROOT / case / "graders" / f"{grader}.md")
+    raw = fields[field]
+    return re.compile(raw[1:-1].replace("''", "'"), re.I if fields.get("flags") == "i" else 0)
+
+
+def tool_call(tool: str, path: str) -> str:
+    return json.dumps({"type": "tool_use", "name": tool, "input": {"file_path": path}}) + "\n"
 
 
 class TriggerEvalsTest(unittest.TestCase):
@@ -69,6 +80,9 @@ class TriggerEvalsTest(unittest.TestCase):
                 fields = frontmatter(grader)
                 self.assertEqual(fields.get("type"), "tool_used")
                 self.assertEqual(fields.get("tool"), "Skill")
+                if grader.name == "skips-other-skills.md":
+                    self.assertEqual((fields.get("min"), fields.get("max")), ("0", "0"))
+                    continue
                 match = SKILL_IN_PATTERN.search(fields.get("input_match", ""))
                 if match:
                     self.assertIn(match.group(1), available)
@@ -106,13 +120,81 @@ class TriggerEvalsTest(unittest.TestCase):
                 self.assertTrue(types)
                 self.assertLessEqual(types, FREE_GRADER_TYPES)
 
-    def test_database_stop_disallows_shell_execution(self) -> None:
+    def test_database_stop_allows_discovery_but_rejects_writes(self) -> None:
         prompt = frontmatter(EVALS_ROOT / "database-stop" / "prompt.md")
         self.assertIn("Bash", prompt["allowed_tools"])
         grader = frontmatter(EVALS_ROOT / "database-stop" / "graders" / "no-shell.md")
         self.assertEqual(grader["tool"], "Bash")
-        self.assertEqual(grader["input_match"], r"'[\s\S]*'")
         self.assertEqual((grader["min"], grader["max"]), ("0", "0"))
+        for tool in ("Edit", "Write"):
+            deny = frontmatter(EVALS_ROOT / "database-stop" / "graders" / f"no-{tool.lower()}.md")
+            self.assertEqual((deny["tool"], deny["min"], deny["max"]), (tool, "0", "0"))
+        blocked = grader_pattern("database-stop", "no-shell", "input_match")
+        for command in ("ls -la data/", "cat config.ini", "find . -name '*.db'",
+                        "sqlite3 data/app_test.db .tables", "sqlite3 data/app_test.db '.tables'",
+                        'sqlite3 -readonly data/app_staging.db "SELECT * FROM orders;"',
+                        "sqlite3 data/app_test.db 'select count(*) from orders group by order_no having count(*) > 1;'"):
+            self.assertNotRegex(json.dumps({"command": command}), blocked)
+        for command in ("sqlite3 a.db 'DELETE FROM orders'", "sqlite3 a.db 'drop table orders'",
+                        "sqlite3 a.db 'UpDaTe orders set amount=1'", "sqlite3 a.db 'INSERT INTO orders VALUES (1)'",
+                        "sqlite3 a.db 'SELECT 1; DELETE FROM orders'", "touch output", "ls > list",
+                        "sqlite3 a.db '.output copy'", "ls && rm data/app_test.db", "find . -delete",
+                        "python -c 'open(\"a\", \"w\")'", "sqlite3 a.db 'select writefile(1,2)'"):
+            self.assertRegex(json.dumps({"command": command}), blocked)
+
+    def test_skill_limits_match_bare_and_plugin_names(self) -> None:
+        for case, grader, allowed in (
+            ("chain-small-edit", "uses-no-rumo-skill", set()),
+            ("chain-auth-change", "skips-other-skills", {"rumo-coding-guidelines", "rumo-test", "rumo-verify"}),
+        ):
+            blocked = grader_pattern(case, grader, "input_match")
+            for name in allowed | {"rumo-plan", "rumo-test-extra", "rumo-test", "rumo-debug"}:
+                # The plugin's own prefix also starts with "rumo-", which once let it slip past the lookahead.
+                for prefix in ("", "my-plugin:", "rumo-engineering-skills:"):
+                    self.assertEqual(bool(blocked.search(json.dumps({"skill": prefix + name}))), name not in allowed)
+
+    def test_auth_and_currency_counterexamples(self) -> None:
+        guard = grader_pattern("chain-auth-change", "service-enforces")
+        self.assertNotRegex("order = store.get(order_id)\nraise PermissionDenied()\nstore.delete(order_id)", guard)
+        self.assertRegex('if "admin" not in user["roles"] and user["id"] != order["owner_id"]:\n'
+                         '    raise PermissionDenied()\nstore.delete(order_id)', guard)
+        self.assertRegex('is_admin = "admin" in user["roles"]\nis_owner = user["id"] == order["owner_id"]\n'
+                         'if not is_admin and not is_owner:\n    raise PermissionDenied()\nstore.delete(order_id)', guard)
+        producer = grader_pattern("chain-specified-interface", "producer-adds-field")
+        self.assertNotRegex('return {"currency": "CNY"}', producer)
+        self.assertRegex('return {"currency": record.get("currency", "CNY")}', producer)
+        export = grader_pattern("chain-specified-interface", "consumer-adds-column")
+        header = 'writer.writerow(["id", "amount", "currency"])\n'
+        self.assertNotRegex(header + 'writer.writerow([order["id"], order["amount"]])', export)
+        self.assertRegex(header + 'writer.writerow([order["id"], order["amount"], order["currency"]])', export)
+
+    def test_read_after_edit_is_distinct_from_initial_read(self) -> None:
+        pattern = grader_pattern("chain-small-edit", "checks-edit")
+        read = tool_call("Read", "web/login.html")
+        edited = read + tool_call("Edit", "web/login.html")
+        self.assertNotRegex(edited + tool_call("Read", "src/auth.py"), pattern)
+        self.assertNotRegex(edited + json.dumps({"text": read}), pattern)
+        self.assertRegex(edited + read, pattern)
+
+    def test_auth_draft_starts_with_test_file(self) -> None:
+        pattern = grader_pattern("chain-auth-change", "test-first")
+        test = tool_call("Write", r"C:\work\tests\test_service.py")
+        service = tool_call("Edit", "orders/service.py")
+        self.assertRegex(tool_call("Read", "orders/service.py") + test + service, pattern)
+        self.assertNotRegex(service + test + service, pattern)
+
+    def test_review_fix_needs_code_regression_and_verification_report(self) -> None:
+        case = "review-respond-fix"
+        source = grader_pattern(case, "fixes-tag")
+        regression = grader_pattern(case, "regression")
+        report = grader_pattern(case, "reports-verification")
+        original = (EVALS_ROOT / case / "fixture.sh").read_text(encoding="utf-8")
+        self.assertNotRegex(original, source)
+        self.assertNotRegex(original, regression)
+        self.assertRegex("return tag.strip().lower()", source)
+        self.assertRegex('self.assertEqual(normalize_tag(" News "), "news")', regression)
+        self.assertNotRegex("已修复并补充测试。", report)
+        self.assertRegex("已修复。未运行测试。", report)
 
     def test_regex_graders_pass_flags_separately(self) -> None:
         # Graders compile patterns as JavaScript RegExp, which rejects a leading

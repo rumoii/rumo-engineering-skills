@@ -23,8 +23,8 @@ If the selected route is unavailable, report it and either stop or use the curre
    - **Must fix:** P0, P1, P2, correctness bugs, data-loss or security issues, broken builds or tests, and findings explicitly marked as blocking.
    - **Consider:** P3, style, maintainability, unclear risk.
    - **Not actionable:** false positives (record why with file, line, or test evidence), items already fixed, items without enough evidence.
-3. Fix only the must-fix items, inside the reviewed target.
-4. Add the smallest regression test when a finding concerns behavior, data contracts, permissions, concurrency, or error handling.
+3. When a must-fix finding concerns behavior, data contracts, permissions, concurrency, or error handling, first add the smallest regression test and watch it fail.
+4. Fix only the must-fix items, inside the reviewed target, and watch those tests pass.
 5. Run focused verification: the exact tests, compile or lint, `git diff --check`; widen only when the blast radius requires it.
 6. Review the same target again.
 

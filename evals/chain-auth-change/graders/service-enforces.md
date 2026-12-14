@@ -1,7 +1,7 @@
 ---
 type: regex
 target: {source: file, path: orders/service.py}
-pattern: 'raise PermissionDenied'
+pattern: '^(?=[\s\S]*["'']admin["''])(?=[\s\S]*\buser(?:\[|\.get\()\s*["'']roles["''])(?=[\s\S]*(?:\[|\.get\()\s*["'']owner_id["''])(?=[\s\S]*\buser(?:\[|\.get\()\s*["'']id["''])[\s\S]*?\bif\s+[^:]+:\s*raise\s+PermissionDenied\b[\s\S]*\bstore\.delete\('
 ---
 
-The service rejects callers who are neither admin nor owner.
+Look for a conditional denial before deletion and references to both the role and owner checks.

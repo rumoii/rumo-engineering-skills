@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.run_codex_trigger import REPO_ROOT, SAMPLE_AUTHOR, blind_workspace, evidence, leaked_words, load_cases, main, read_events, run_case, run_turn, toml_overrides
+from scripts.run_codex_trigger import REPO_ROOT, SAMPLE_AUTHOR, blind_workspace, evidence, git, judge, leaked_words, load_cases, main, read_events, run_case, run_turn, seed_trigger, toml_overrides
 
 
 def read_skill(name: str, command: str | None = None) -> dict:
@@ -29,6 +29,19 @@ class CaseParsingTest(unittest.TestCase):
         self.assertEqual(cases["no-skill-general-question"]["expect"], [])
         self.assertTrue(cases["no-skill-general-question"]["no_rumo"])
         self.assertEqual((cases["debug-readonly"]["expect"], cases["debug-readonly"]["avoid"]), (["rumo-debug"], ["rumo-research", "rumo-test"]))
+
+    def test_trigger_sets_enforce_only_the_requested_restrictions(self) -> None:
+        cases = load_cases()
+        planning = cases["test-planning"]
+        self.assertTrue(judge(planning, {"rumo-test"}))
+        self.assertFalse(judge(planning, set()))
+        self.assertTrue(judge(planning, {"rumo-test", "rumo-plan"}))
+        self.assertFalse(judge(planning, {"rumo-test", "rumo-debug"}))
+        self.assertTrue(judge(cases["review-respond"], {"rumo-review", "rumo-verify"}))
+        takeover = cases["collab-skip-takeover"]
+        self.assertFalse(judge(takeover, set()))
+        self.assertTrue(judge(takeover, {"rumo-handoff"}))
+        self.assertFalse(judge(takeover, {"rumo-handoff", "rumo-agent-collaboration"}))
 
     def test_unreadable_grader_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -74,11 +87,11 @@ class RunCaseTest(unittest.TestCase):
         result = self.run_with("debug-readonly", [read_skill("rumo-debug")])
         self.assertEqual(result["verdict"], "invalid")
 
-    def test_known_baseline_failure_is_flagged_when_it_passes(self) -> None:
+    def test_coding_baseline_is_an_ordinary_positive_trigger(self) -> None:
         result = self.run_with("coding-baseline", [read_skill("rumo-coding-guidelines"), {"type": "turn.completed"}])
         self.assertEqual(result["verdict"], "pass")
-        self.assertTrue(result["expected_failure"])
-        self.assertIn("note", result)
+        self.assertNotIn("note", result)
+        self.assertEqual(self.run_with("coding-baseline", [{"type": "turn.completed"}])["verdict"], "fail")
 
 
 class ArgumentTest(unittest.TestCase):
@@ -171,6 +184,16 @@ class RunTurnTest(unittest.TestCase):
 
 
 class BlindingTest(unittest.TestCase):
+    def test_seed_commit_is_blind(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "skills").mkdir()
+            sample = root / "project"
+            seed_trigger(sample, root)
+            message = git(sample, "log", "-1", "--format=%B")
+            self.assertEqual(leaked_words(Path(message), load_cases()), [])
+            self.assertNotRegex(message.lower(), r"\b(?:seed|trigger|sample)\b")
+
     def test_output_paths_that_name_an_evaluation_are_flagged(self) -> None:
         self.assertEqual(leaked_words(Path("D:/work/skill-evals/run-1")), ["evals"])
         self.assertEqual(leaked_words(Path("/tmp/judge_test")), ["judge", "test"])

@@ -208,7 +208,7 @@ agent 可以调用你本机装的其他 AI 编程工具，请它们独立复查�
 
 ## 常驻基线
 
-客户端只在 description 与请求匹配时才加载技能，小改动可能跳过 `rumo-coding-guidelines` 的基线规则，技能之间也可能接不上。安装器可以把核心规则、风险关卡和一张“什么情况用哪个技能”的路由表写进检测到的客户端的用户级说明文件：Claude Code 目录下的 `CLAUDE.md`，以及 Codex 目录下的 `AGENTS.md`。写入的内容位于 `rumo-engineering-skills:baseline` 标记之间，标记之外的内容不会改动。
+客户端只在 description 与请求匹配时才加载技能，小改动可能一个技能都不加载。常驻基线是一小段核心规则（风险关卡、只做要求的事、交付要有实际检查、说明结论来源、小事自己定、一次最多问三个问题），每次会话都生效；选哪个技能仍由各技能的 description 决定。Claude Code 插件用户不用做任何事：插件在每次开会话时自动带上这段基线。用安装器安装时，安装器可以把它写进检测到的客户端的用户级说明文件：Claude Code 目录下的 `CLAUDE.md`，以及 Codex 目录下的 `AGENTS.md`。写入的内容位于 `rumo-engineering-skills:baseline` 标记之间，标记之外的内容不会改动。
 
 <details>
 <summary>写入、更新和移除</summary>
@@ -223,7 +223,7 @@ agent 可以调用你本机装的其他 AI 编程工具，请它们独立复查�
 ./install.sh --no-pull --remove-baseline
 ```
 
-之后不带参数重跑安装器时会自动更新这段内容；没写入过的，安装结束时会提示一行。插件用户和其他客户端第一次运行 `rumo-setup` 时，它会问要不要写入当前客户端的用户级说明文件，不需要 clone 仓库；用的不是 Claude Code 或 Codex 时，它会先问你那个文件的路径。也可以在 clone 下来的仓库目录里直接运行辅助脚本，例如 `python3 skills/rumo-coding-guidelines/scripts/baseline_block.py --target ~/.claude/CLAUDE.md --install`，也可以手动把 [agents-snippet.md](skills/rumo-coding-guidelines/references/agents-snippet.md) 里的代码块贴进去。
+之后不带参数重跑安装器时会自动更新这段内容；没写入过的，安装结束时会提示一行。已经装了插件的 Claude Code 不要再写入，否则同一段会出现两次。其他客户端第一次运行 `rumo-setup` 时，它会问要不要写入当前客户端的用户级说明文件，不需要 clone 仓库；用的不是 Claude Code 或 Codex 时，它会先问你那个文件的路径。也可以在 clone 下来的仓库目录里直接运行辅助脚本，例如 `python3 skills/rumo-coding-guidelines/scripts/baseline_block.py --target ~/.claude/CLAUDE.md --install`，也可以手动把 [agents-snippet.md](skills/rumo-coding-guidelines/references/agents-snippet.md) 里的代码块贴进去。
 
 </details>
 

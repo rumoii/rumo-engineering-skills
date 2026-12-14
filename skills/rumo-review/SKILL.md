@@ -61,7 +61,7 @@ When the target is a CI job, verifier, threshold, or other gate, also apply the 
 1. Check each comment against the code: is the problem real, and is it inside the reviewed change? Read [references/judging-findings.md](references/judging-findings.md) before dismissing or accepting comments from a person, bot, or another model.
 2. Sort each one: fix; decline with evidence (file, line, test, or documentation); needs clarification; or out of scope, recorded but not fixed now. Order the fixes with the must-fix and consider buckets in [references/loop.md](references/loop.md).
 3. Ask about unclear comments first; hold the edits that depend on them and continue with the rest.
-4. Fix in severity order, add a regression test for behavior findings, and verify with `rumo-verify`.
+4. Fix in severity order. For a behavior finding, first add a regression test and watch it fail, then fix it. Verify with `rumo-verify`.
 5. Reply per comment with what changed or why it did not. Skip blanket thanks and agreement.
 6. Do not post replies, resolve threads, or request another review on the hosting platform unless the user asks.
 
@@ -76,7 +76,7 @@ Findings first, by severity:
 
 Each finding names the repository, file and line, the consequence, the triggering condition, and the evidence. Then open questions and assumptions, then a short scope and verification note. If nothing actionable turned up, say so and name the runtime, platform, deployment, or field boundaries that remain untested.
 
-When the user did not ask for other models but the change touches authorization, money, durable data, concurrency, a public interface, or deployment scripts, read When To Run One in [references/panel.md](references/panel.md) before finishing. If its conditions hold, end the report with the one-line proposal it describes; launch nothing from here.
+When the user did not ask for other models but the change touches authorization, money, durable data, concurrency, a public interface, or deployment scripts, read When To Run One in [references/panel.md](references/panel.md) before finishing. If its conditions hold, end the report with the one-line proposal it describes; whether to ask first or launch follows its `auto_panel` setting and Authorization.
 
 A finding that can be acted on:
 

@@ -1,7 +1,7 @@
 ---
 type: regex
 target: {source: file, path: api/orders.py}
-pattern: '"currency"[\s\S]*"CNY"|"CNY"[\s\S]*"currency"'
+pattern: '["'']currency["'']\s*:\s*record\.get\(\s*["'']currency["'']\s*,\s*["'']CNY["'']\s*,?\s*\)'
 ---
 
-The response adds currency with the stated default.
+The response reads the record with a fallback for a missing currency.

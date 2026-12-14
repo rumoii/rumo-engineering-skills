@@ -173,8 +173,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 EVALS_ROOT = REPO_ROOT / "evals"
 # Same rule as scripts/tests/test_trigger_evals.py: the skill name closes the grader's input_match.
 SKILL_IN_PATTERN = re.compile(r"\)\?(rumo-[a-z0-9-]+)\"'?$")
-# Claude does not load the baseline skill for a small edit (see CONTRIBUTING); flag a Codex pass separately.
-EXPECTED_FAILURES = {"coding-baseline"}
 # Neutral instructions: no skill names and no hints about tests or commands.
 SAMPLE_AGENTS = (
     "# Local sample\nWork only inside this directory. Do not use network tools, "
@@ -229,7 +227,7 @@ def seed_trigger(root: Path, snapshot: Path) -> None:
     (root / "AGENTS.md").write_text(SAMPLE_AGENTS, encoding="utf-8")
     git(root, "init", "-q")
     git(root, *SAMPLE_AUTHOR, "add", ".")
-    git(root, *SAMPLE_AUTHOR, "commit", "-qm", "Seed trigger sample")
+    git(root, *SAMPLE_AUTHOR, "commit", "-qm", "Add workspace instructions and ignore local tools")
 
 
 def run_case(args: argparse.Namespace, name: str, case: dict, run: int, overrides: list[dict], settings: dict) -> dict:
@@ -254,13 +252,11 @@ def run_case(args: argparse.Namespace, name: str, case: dict, run: int, override
     valid = code == 0 and not timed_out and observed["turn_completed"] and not observed["errors"] and not parse_error
     verdict = "invalid" if not valid else "pass" if judge(case, read) else "fail"
     result = {
-        "case": name, "run": run, "workspace": str(root), "verdict": verdict, "expected_failure": name in EXPECTED_FAILURES,
+        "case": name, "run": run, "workspace": str(root), "verdict": verdict,
         "expect": case["expect"], "avoid": case["avoid"], "no_rumo": case["no_rumo"], "read": sorted(read),
         "exit_code": code, "timed_out": timed_out, "parse_error": parse_error, "errors": observed["errors"],
         "messages": observed["messages"],
     }
-    if result["expected_failure"] and verdict == "pass":
-        result["note"] = "Loaded the baseline that Claude skips on small edits; compare clients before reading it as a description change."
     write_json(out / "result.json", result)
     return result
 
@@ -307,12 +303,11 @@ def main(argv: list[str] | None = None) -> int:
             write_json(args.output_dir / "results.json", results)
             expected = "none" if result["no_rumo"] else ",".join(result["expect"]) or "-"
             print(f"{name:28} run {run}: {result['verdict']:7} expect={expected} avoid={','.join(result['avoid']) or '-'} "
-                  f"read={','.join(result['read']) or '-'}{'  [' + result['note'] + ']' if 'note' in result else ''}", flush=True)
+                  f"read={','.join(result['read']) or '-'}", flush=True)
             if result["verdict"] == "invalid":
                 print("Stopped: invalid runtime evidence; inspect the saved trace before another run.", flush=True)
                 return 2
-    failed = [r for r in results if r["verdict"] == "fail" and not r["expected_failure"]]
-    return 1 if failed else 0
+    return 1 if any(r["verdict"] == "fail" for r in results) else 0
 
 
 if __name__ == "__main__":

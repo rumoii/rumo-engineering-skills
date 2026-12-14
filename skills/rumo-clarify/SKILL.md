@@ -17,7 +17,7 @@ Answer facts yourself from the code, documentation, configuration, history, or e
 
 ## 3. Group Answerable Questions
 
-- At most five numbered questions, ordered by impact.
+- At most three numbered questions, ordered by impact. When more critical decisions are open, ask the three that block the most work and say which ones come in the next round.
 - Each question carries a recommended answer and one line on what changes if the user picks differently.
 - Ask only questions that are answerable now; leave questions that depend on earlier answers for later.
 - In a plain-text round, tell the user they can reply "ok" to accept every recommendation listed in this round, or answer selectively, for example "2: use X". When the client offers a structured question tool, put the recommended option first and leave out the "ok" line.
@@ -66,7 +66,7 @@ Answers to clarifying questions do not widen what the agent may do. Authorizatio
 
 | Tempting shortcut | Why it fails |
 | --- | --- |
-| "I'll ask everything to be safe." | Long questionnaires get skimmed; ask the five that change the outcome. |
+| "I'll ask everything to be safe." | Long questionnaires get skimmed; ask the three that change the outcome most. |
 | "I'll ask where the config lives." | That is a fact you can look up. |
 | "No answer on the target database, so I'll use the obvious one." | Critical decisions are never defaulted; mark them blocked. |
 | "They said ok, so I can also push and deploy." | "ok" covers only the listed recommendations. |

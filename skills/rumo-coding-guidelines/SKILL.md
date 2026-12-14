@@ -7,7 +7,7 @@ description: Use when writing, fixing, or refactoring code in a software reposit
 
 Every change should trace back to the request, the code path it touches, and evidence that it works.
 
-When the user wants these rules active even when this skill is not loaded, offer the always-on block in [references/agents-snippet.md](references/agents-snippet.md). Only after the user agrees, add it to their `AGENTS.md` or `CLAUDE.md` with `scripts/baseline_block.py --target <file> --install`, which changes nothing outside its markers.
+The core of these rules is kept in an always-on block, [references/agents-snippet.md](references/agents-snippet.md), so it applies even when this skill is not loaded. The Claude Code plugin adds it at session start. For other installs, when the user wants it, offer the block; only after the user agrees, add it to their `AGENTS.md` or `CLAUDE.md` with `scripts/baseline_block.py --target <file> --install`, which changes nothing outside its markers.
 
 ## Before Editing
 
@@ -70,19 +70,19 @@ Match the task to one of these routes. For any route except a small edit or an i
 
 | Task | Route |
 | --- | --- |
-| Small edit | Read, edit, most relevant check, `rumo-verify`; no plan, no review |
-| Defect fix | `rumo-debug` proves the cause, failing test, fix, verification recipe, `rumo-verify` |
-| Feature | `rumo-clarify` if unclear, `rumo-plan` if multi-step, risk gate, thin slices, recipe, `rumo-verify` |
+| Small edit | Read, edit, run the most relevant check yourself; no plan, no review, no other skill |
+| Defect fix | `rumo-debug` proves the cause, failing test (`rumo-test`), fix, verification recipe, `rumo-verify` |
+| Feature | `rumo-clarify` if unclear, `rumo-plan` if multi-step, risk gate, tests for the new behavior (`rumo-test`), thin slices, recipe, `rumo-verify` |
 | Investigation | Read-only answer with evidence; how or why code works goes to `rumo-explain`; technical comparisons and feasibility research go to `rumo-research` |
 | Resume | Read the handoff or decision record, check the actual repository state, continue |
-| Refactor | Cover the behavior with tests, move in green steps, rerun the same tests |
+| Refactor | Cover the behavior with tests (`rumo-test`), move in green steps, rerun the same tests |
 | Performance problem | Baseline measurement, profile, fix, same measurement again; report both numbers |
 | Metric improvement | Fixed measurement, one logged attempt at a time, keep or revert, never loosen the target |
 | Runtime diagnosis | Capture the signal, narrow to one mechanism, confirm, map to source; diagnosis only |
 | Prototype | Name the decision, throwaway build outside the product, switchable variants, recommend |
 | Visual parity | Baseline screenshots, one component at a time, image comparison |
 | Skill or prompt change | `rumo-prose`, repository validators, and the repository's acceptance policy |
-| Pull request follow-up | On request: conflicts, review comments, then checks (`rumo-git-commit`); never merge |
+| Pull request follow-up | On request (`rumo-git-commit`): watching only reports; fixing takes conflicts, review comments, then checks; never merge |
 | Pause | Stop at a safe boundary, nothing irreversible, resume note; commit only on request |
 | Backtrack | Name what overturned the route, last verified point, undo only approved changes, re-check |
 

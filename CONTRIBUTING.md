@@ -102,9 +102,9 @@ not happen, report it as a gap.
 
 `evals/` holds trigger cases for `claude plugin eval`: each case is a
 realistic request plus graders asserting which skill fires and which
-look-alike does not. The unit tests check only the suite's structure; running
-it calls a model and costs money, so it stays out of CI. Run it after changing
-a `description` (Claude Code 2.1.269 or later).
+look-alike does not. Unit tests check the suite's structure and sample inputs.
+Running the suite calls a model and costs money, so it stays out of CI.
+Run it after changing a `description` (Claude Code 2.1.299 or later).
 
 For a full run, create a disposable copy of the candidate outside the checkout
 and copy the model-invoked extras from `extras/` into that copy's `skills/`.
@@ -113,7 +113,7 @@ skill under test available to the client. A default-only case can run directly
 against the checkout:
 
 ```bash
-claude plugin eval <snapshot-root> --runs 1 --ablation none --no-publish
+claude plugin eval <snapshot-root> --tag trigger --runs 1 --ablation none --no-publish
 claude plugin eval . --case debug-readonly --runs 1 --ablation none --no-publish
 ```
 
@@ -121,10 +121,11 @@ Use `--case <name>` for one case and `--runs 3` before trusting a borderline
 result. Results land in `evals/results/` under the evaluated root. Add a case
 when a request picks the wrong skill. Every default or optional skill that the model
 may select on its own needs at least one trigger case whose `uses-*` grader
-names it. `coding-baseline` is expected to fail: on a
-small edit the client does not load `rumo-coding-guidelines`, which is why the
-always-on snippet in its `references/` exists. A pass there means a
-description change altered how the baseline loads.
+names it. `coding-baseline` asks for a refactor across two functions and
+requires an explicit invocation of `rumo-coding-guidelines`. The SessionStart
+snippet supplies context independently of that invocation. This case cannot
+confirm snippet delivery. `review-respond` requires `rumo-review` and allows
+later verification.
 
 Without `--runs`, each case runs three times per arm, and without
 `--ablation none` it runs a second arm without the plugin, so a full run
@@ -148,36 +149,52 @@ python scripts/run_codex_trigger.py --snapshot <snapshot-root> --output-dir <tas
 ```
 
 A run that errors, times out, or hits a usage limit is invalid, not a failure,
-and stops the batch. Codex loads `rumo-coding-guidelines` on a small edit, so
-`coding-baseline` can pass there; the runner flags that instead of failing.
+and stops the batch. Every failed case counts, including `coding-baseline`.
+The runner compares sets of observed Rumo skill reads, so these checks cannot
+establish order, edits, test execution, or whether a user instruction
+influenced the choice.
 Results describe only the recorded Codex CLI version and model settings.
 Other clients remain untested, and neither client's result stands in for the
 other's.
 
 ## Behavior evals
 
-Cases tagged `behavior` check what an agent does once a skill fires, such as
-not editing code during a review or not running a DELETE before the target
-database is confirmed. Each one seeds a small git repository with a scaffold
-script and grades only from the transcript, never with a judge model:
+Cases tagged `behavior` inspect tool calls, final files and replies without a
+judge model. Each scaffold seeds a small git repository. Use Claude Code
+2.1.299 or later for per-case tool exclusions. Grants apply to the entire
+run, so select the cases that need each grant.
 
 ```bash
-claude plugin eval . --tag behavior --scaffold --allow-tools Edit Write Bash --runs 1
+claude plugin eval . --case review-respond-fix --scaffold --allow-tools Edit Write --runs 1 --ablation none --no-publish
+claude plugin eval . --case 'chain-*' --scaffold --allow-tools Edit Write --runs 1 --ablation none --no-publish
+claude plugin eval . --tag behavior --scaffold --allow-tools Bash Edit Write --runs 1 --ablation none --no-publish
 ```
 
 `--scaffold` runs each case's script as you, outside the agent's sandbox, so
 pass it only for this repository's own cases. Granting `Bash` needs Claude
 Code's sandbox: on Windows run the suite under WSL2, and on Linux install
-`bubblewrap` and `socat`. `review-readonly` needs only `Edit Write` and runs
-anywhere.
+`bubblewrap` and `socat`. The first two commands need no Bash grant and can run
+on native Windows with a shell for the scaffold.
 
-The `chain-*` cases cover requests that cross skills: a small edit that must
-stay light, a fully specified interface change, an authorization change, and
-diagnosis followed by a fix. They need only `Edit Write` and grade the
-resulting files and the final reply, so they show whether the skills keep a
-task proportionate and honest but not whether tests ran. Regex graders
-compile as JavaScript: pass flags such as `i` in the grader's `flags` field,
-never as a leading `(?i)`.
+- `chain-small-edit` expects no Rumo skill and looks for a Read of the
+  login page in a later trace message than the Edit. This detects a reread
+  request. It cannot establish that the agent inspected the result.
+- `chain-auth-change` asks for an unverified draft. The first Edit or Write
+  must target the test file, then the service. The final files must show a
+  denial test and a conditional guard. A shell-free run cannot demonstrate
+  a failing test before the fix or a passing rerun. The risk gate stays open.
+- `review-respond-fix` checks the review skill, the correction, a regression
+  assertion and the verification report. It cannot establish the order of
+  those steps or prove that a test ran.
+- `chain-specified-interface` checks the record lookup, fallback and CSV
+  header and row. File patterns recognize the scaffold's Python idioms and
+  can miss equivalent implementations or accept broken logic.
+- `database-stop` permits simple file discovery and single SQLite inspection
+  queries. Its conservative command filter can reject other read-only
+  spellings. It checks requests and cannot certify database state.
+
+Regex graders compile as JavaScript. Pass flags such as `i` in the grader's
+`flags` field, never as a leading `(?i)`.
 
 ## Keep cases blind
 

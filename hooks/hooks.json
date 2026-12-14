@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "awk '{ sub(/\\r$/, \"\") } inside && $0 == \"```\" { exit } inside { print; next } $0 == \"```markdown\" { inside = 1 }' \"${CLAUDE_PLUGIN_ROOT}/skills/rumo-coding-guidelines/references/agents-snippet.md\""
+          }
+        ]
+      }
+    ]
+  }
+}

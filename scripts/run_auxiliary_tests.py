@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+RENDER_TEST = "extras/rumo-study-guide/scripts/test_check_render.mjs"
 
 
 def main() -> int:
@@ -25,7 +26,7 @@ def main() -> int:
         (sys.executable, "extras/rumo-study-guide/scripts/test_verify_refs.py"),
         (sys.executable, "extras/rumo-study-guide/scripts/test_build_examples.py"),
         (sys.executable, "extras/rumo-study-guide/scripts/test_link_refs.py"),
-        (node, "--test", "extras/rumo-study-guide/scripts/test_check_render.mjs"),
+        (node, "--test", "--test-reporter=tap", RENDER_TEST),
         (sys.executable, "skills/rumo-agent-collaboration/scripts/test_agent_run.py"),
         (sys.executable, "skills/rumo-agent-collaboration/scripts/test_agent_config.py"),
         (sys.executable, "skills/rumo-agent-collaboration/scripts/test_orca_wait.py"),
@@ -35,11 +36,21 @@ def main() -> int:
     )
     # Installers link skill directories, so bytecode caches written here would show up in every client.
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    render_skip = None
     for command in commands:
         print(f"+ {' '.join(command)}", flush=True)
-        result = subprocess.run(command, cwd=REPO_ROOT, env=env, check=False)
+        if command[-1] == RENDER_TEST:
+            result = subprocess.run(command, cwd=REPO_ROOT, env=env, stdout=subprocess.PIPE, encoding="utf-8")
+            print(result.stdout, end="", flush=True)
+            for line in result.stdout.splitlines():
+                if line.startswith("ok ") and " # SKIP " in line:
+                    render_skip = line.split(" # SKIP ", 1)[1]
+        else:
+            result = subprocess.run(command, cwd=REPO_ROOT, env=env, check=False)
         if result.returncode != 0:
             return result.returncode
+    if render_skip:
+        print(f"SKIPPED {RENDER_TEST} - {render_skip}")
     return 0
 
 
