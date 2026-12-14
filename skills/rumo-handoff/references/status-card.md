@@ -22,10 +22,10 @@ Waiting on others: <external replies or events, with where to check them>.
 - <Each open item for agents. Name it, say when to act or what triggers it, and link to existing detail.>
 
 ## Done, and how we know
-- <item>: <where it holds and what is still unproven>
+- <item>: <where it holds and what is still unproven> (<where to see it: commit, file, or run record>)
 
 ## Decisions
-- <decision>. Why: <reason>. Who: <you | ⚠ agent, unconfirmed>. <date>
+- <decision>. Why: <reason>. Premise: <what must stay true, when it rests on a fact that can change>. Who: <you | ⚠ agent, unconfirmed>. <date>
 
 ## Details
 <Sources that hold open items, such as a proposals or task directory, which pick-up always reads; paths to the handoff, plan, and history file.>
@@ -41,10 +41,14 @@ Waiting on others: <external replies or events, with where to check them>.
 
 For each done item, say where it holds and what is still unproven: which checks passed, against which entry point or version, whether only code was read and nothing ran, and whether the user tried it. Put behavior the user must still try under "Your turn"; do not append "not tried yet" to items that need no trial by the user. Leave out run IDs and test counts; they belong in the run record or history file.
 
+The card is a set of hints; the repository and live state are the facts. Write anything the repository or a command can show as the claim plus how to check it, such as "not pushed (check: `git status -sb`)", and point each done item at the commit, file, or record that shows it. Pick-up checks every such claim that way and reports a mismatch next to it.
+
 ## Decisions
 
 - Record why when the reason would change how the user judges the decision later.
 - Who decided is either the user or an agent. An agent's decision carries ⚠ until the user confirms it; a record that does not show the user's approval counts as the agent's.
+- Record the premise when the decision rests on a fact that can change, such as a version, a measurement, a price, or another decision. Pick-up checks it; when it no longer holds, the decision goes back to the user instead of being carried forward. When an older decision's premise was never recorded, write "premise not recorded" rather than reconstructing one.
+- When a decision is replaced, mark the old line as superseded and point to the new one; do not rewrite it in place.
 - Keep rejected options in the handoff or plan; the card names only what was chosen.
 
 ## Staying Current
