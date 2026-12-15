@@ -308,11 +308,64 @@ class VerifySkillsTest(unittest.TestCase):
     def test_resolves_script_paths_from_the_skill_directory(self) -> None:
         skill_dir = self.repo_root / "skills" / "rumo-example"
         (skill_dir / "scripts").mkdir()
-        (skill_dir / "scripts" / "tool.py").write_text("print('ok')\n", encoding="utf-8")
+        (skill_dir / "scripts" / "tool.py").write_text("ARGS = ['--check']\n", encoding="utf-8")
         (skill_dir / "reference.md").write_text(
             "# Reference\n\nRun `python scripts/tool.py --check` or `scripts/tool.py`.\n", encoding="utf-8"
         )
         self.assertEqual(validate_repository(self.repo_root), [])
+
+    def write_tool_and_reference(self, reference: str) -> Path:
+        skill_dir = self.repo_root / "skills" / "rumo-example"
+        (skill_dir / "scripts").mkdir()
+        (skill_dir / "scripts" / "tool.py").write_text(
+            'parser.add_argument("--check")\n'
+            "parser.add_argument('--window', action=argparse.BooleanOptionalAction)\n",
+            encoding="utf-8",
+        )
+        path = skill_dir / "reference.md"
+        path.write_text(reference, encoding="utf-8")
+        return path
+
+    def test_accepts_documented_script_options_that_exist(self) -> None:
+        self.write_tool_and_reference(
+            "# Reference\n\nRun `tool.py --check --no-window --help` and check --other prose.\n"
+            "```bash\npython scripts/tool.py --check --window\n```\n"
+        )
+        self.assertEqual(validate_repository(self.repo_root), [])
+
+    def test_rejects_documented_script_options_missing_from_the_script(self) -> None:
+        reference = self.write_tool_and_reference(
+            "# Reference\n\nRun `scripts/tool.py --check --missing`.\n"
+            "~~~\npython scripts/tool.py --gone\n~~~\n"
+        )
+        self.assertEqual(validate_repository(self.repo_root), [
+            f"{reference}:3: tool.py has no option --missing",
+            f"{reference}:5: tool.py has no option --gone",
+        ])
+
+    def test_accepts_valid_heading_anchors(self) -> None:
+        skill_dir = self.repo_root / "skills" / "rumo-example"
+        (skill_dir / "reference.md").write_text(
+            "# Reference\n\n## Run `tool` Now!\n\n## Run `tool` Now!\n\n## 中文 标题 ##\n\n"
+            "See [a](#run-tool-now), [b](#run-tool-now-1), [c](#中文-标题), [d](<#Reference>).\n",
+            encoding="utf-8",
+        )
+        self.append_to_skill("See [e](reference.md#run-tool-now-1) and [f](#rumo-example).\n")
+        self.assertEqual(validate_repository(self.repo_root), [])
+
+    def test_rejects_broken_heading_anchors(self) -> None:
+        skill_dir = self.repo_root / "skills" / "rumo-example"
+        reference = skill_dir / "reference.md"
+        reference.write_text(
+            "# Reference\n\n```text\n# Fake\n```\n\nSee [a](#fake) and [b](#reference-1).\n",
+            encoding="utf-8",
+        )
+        self.append_to_skill("See [c](reference.md#missing).\n")
+        self.assertCountEqual(validate_repository(self.repo_root), [
+            f"{reference}: broken heading anchor: #fake",
+            f"{reference}: broken heading anchor: #reference-1",
+            f"{skill_dir / 'SKILL.md'}: broken heading anchor: reference.md#missing",
+        ])
 
     def set_manual_only(self, *, frontmatter: bool, metadata: bool) -> None:
         skill_dir = self.repo_root / "skills" / "rumo-example"
@@ -519,7 +572,7 @@ class VerifySkillsTest(unittest.TestCase):
         self.assert_error_contains("must not link to optional extras: ../../extras/rumo-optional/SKILL.md")
 
     def test_accepts_angle_bracket_and_reference_links_to_default_files(self) -> None:
-        self.append_to_skill('See [angle](<reference.md>) and [reference][ref].\n\n[ref]: <reference.md#section>\n')
+        self.append_to_skill('See [angle](<reference.md>) and [reference][ref].\n\n[ref]: <reference.md#reference>\n')
         self.assertEqual(validate_repository(self.repo_root), [])
 
     def test_does_not_treat_markdown_code_examples_as_links(self) -> None:

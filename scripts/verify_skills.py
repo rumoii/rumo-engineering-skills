@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -49,6 +50,10 @@ MARKDOWN_EXCLUDED_DIRS = {"node_modules"}
 SKILL_ROOTS = ("skills", "extras")
 EXTRAS_HEADINGS = {"extras", "optional extras", "可选扩展"}
 H2_RE = re.compile(r"^## +(.+?)\s*$", re.MULTILINE)
+HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE)
+FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+SCRIPT_NAME_RE = re.compile(r"[\w.-]+\.(?:py|mjs|sh|ps1)\b")
+SCRIPT_OPTION_RE = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 MAX_NAME_LENGTH = 64
 MAX_DESCRIPTION_LENGTH = 1024
 # Every description stays in the client's context for the whole session.
@@ -270,8 +275,22 @@ def markdown_link_targets(text: str) -> list[str]:
     return targets
 
 
+def heading_anchors(text: str) -> set[str]:
+    """Return the anchors GitHub generates for the Markdown headings in text."""
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    for heading in HEADING_RE.findall(MARKDOWN_FENCED_CODE_RE.sub("\n", text)):
+        heading = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+        slug = re.sub(r"[^\w\- ]", "", heading.strip().casefold()).replace(" ", "-")
+        count = counts.get(slug, 0)
+        counts[slug] = count + 1
+        anchors.add(slug if count == 0 else f"{slug}-{count}")
+    return anchors
+
+
 def validate_markdown(repo_root: Path, markdown_files: list[Path], errors: list[str]) -> None:
-    """Check repository links and attribution notes in skill Markdown."""
+    """Check repository links, heading anchors, and attribution notes in skill Markdown."""
+    anchor_cache: dict[Path, set[str]] = {}
     for path in markdown_files:
         in_skills = path.relative_to(repo_root).parts[0] in SKILL_ROOTS
         try:
@@ -287,10 +306,13 @@ def validate_markdown(repo_root: Path, markdown_files: list[Path], errors: list[
         for target in markdown_link_targets(text):
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]
-            target = target.strip().split("#", 1)[0]
-            if not target or re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
+            link = target.strip()
+            target, _, fragment = link.partition("#")
+            if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE) or target.startswith("/"):
                 continue
-            if target.startswith("/"):
+            if not target:
+                if fragment:
+                    check_anchor(path, path, link, fragment, anchor_cache, errors)
                 continue
             resolved = (path.parent / target).resolve()
             try:
@@ -300,12 +322,36 @@ def validate_markdown(repo_root: Path, markdown_files: list[Path], errors: list[
                 continue
             if not resolved.exists():
                 errors.append(f"{path}: broken relative link: {target}")
-            elif _is_within(path, repo_root / "skills") and _is_within(
+                continue
+            if _is_within(path, repo_root / "skills") and _is_within(
                 resolved, repo_root / "extras"
             ):
                 errors.append(
                     f"{path}: default skills must not link to optional extras: {target}"
                 )
+            if fragment:
+                check_anchor(path, resolved, link, fragment, anchor_cache, errors)
+
+
+def check_anchor(
+    path: Path,
+    destination: Path,
+    link: str,
+    fragment: str,
+    cache: dict[Path, set[str]],
+    errors: list[str],
+) -> None:
+    """Report a link fragment that names no heading in a Markdown destination."""
+    if destination.suffix.lower() != ".md" or not destination.is_file():
+        return
+    if destination not in cache:
+        try:
+            cache[destination] = heading_anchors(destination.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            cache[destination] = set()
+            return
+    if unquote(fragment).casefold() not in cache[destination]:
+        errors.append(f"{path}: broken heading anchor: {link}")
 
 
 def validate_script_references(skill_dir: Path, skills_by_name: dict[str, Path], errors: list[str]) -> None:
@@ -336,6 +382,58 @@ def validate_script_references(skill_dir: Path, skills_by_name: dict[str, Path],
                 for script in SCRIPT_PATH_RE.findall(span):
                     if not (skill_dir / script).exists():
                         errors.append(f"{path}:{number}: script not found in this skill: {script}")
+
+
+def command_snippets(lines: list[str]):
+    """Yield (line number, text) for inline code spans and code-fence lines."""
+    fence = ""
+    for number, line in enumerate(lines, 1):
+        match = FENCE_LINE_RE.match(line)
+        if fence:
+            if match and match[1][0] == fence[0] and len(match[1]) >= len(fence):
+                fence = ""
+            else:
+                yield number, line
+        elif match:
+            fence = match[1]
+        else:
+            for span in BACKTICK_SPAN_RE.findall(line):
+                yield number, span
+
+
+def validate_script_options(skill_dir: Path, skills_by_name: dict[str, Path], errors: list[str]) -> None:
+    """Check that options documented after a bundled script name appear in that script's source."""
+    sources: dict[str, list[Path]] = {}
+    for owner in sorted(skills_by_name.values(), key=lambda owner: owner != skill_dir):
+        for script in owner.rglob("*"):
+            if SCRIPT_NAME_RE.fullmatch(script.name) and "node_modules" not in script.parts and script.is_file():
+                sources.setdefault(script.name, []).append(script)
+    cache: dict[Path, str] = {}
+    for path in iter_skill_markdown(skill_dir):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        for number, snippet in command_snippets(lines):
+            names = list(SCRIPT_NAME_RE.finditer(snippet))
+            for index, name in enumerate(names):
+                candidates = sources.get(name[0].rsplit("/", 1)[-1])
+                if not candidates:
+                    continue
+                script = candidates[0]
+                if script not in cache:
+                    cache[script] = script.read_text(encoding="utf-8", errors="replace")
+                end = names[index + 1].start() if index + 1 < len(names) else len(snippet)
+                for option in SCRIPT_OPTION_RE.findall(snippet[name.end():end]):
+                    names_to_try = [option]
+                    if option.startswith("--no-"):
+                        names_to_try.append("--" + option[5:])
+                    if option == "--help" or any(
+                        re.search(rf"[\"']{re.escape(candidate)}[\"']", cache[script])
+                        for candidate in names_to_try
+                    ):
+                        continue
+                    errors.append(f"{path}:{number}: {script.name} has no option {option}")
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -472,6 +570,7 @@ def validate_repository(
                 f"{skill_path}: description must contain at most {MAX_DESCRIPTION_WORDS} words"
             )
         validate_script_references(skill_dir, skills_by_name, errors)
+        validate_script_options(skill_dir, skills_by_name, errors)
 
         manual_in_frontmatter = frontmatter.get("disable-model-invocation", "").lower() == "true"
         manual_in_metadata = False

@@ -7,6 +7,9 @@
 - 修正前端探针和拓扑检查的说明。探针列出仓库路径、清单、源码目录和锁文件。拓扑检查在 SVG 里查每个 `mainFlow` 的 ID，在 Markdown 里查关系 ID。
 - 精简 `rumo-review` 和 `rumo-offline-delivery-audit` 的触发描述，合并前端、绘图、讲义、评审、项目配置和派活文档里重复的命令和检查清单。
 - `verify_skills.py` 按行报告技能描述和正文中未用双引号或反引号括起的中日韩文字，以及技能 Markdown 中的常见中英文署名。日报和绘图的中文触发词已加引号。
+- `verify_skills.py` 新增两项检查：
+  - 指向 Markdown 标题的链接（`file.md#heading`、`#heading`），按 GitHub 的锚点规则核对标题是否存在。
+  - 技能文档在反引号或代码块里写的 `脚本名 --参数`，参数要以字符串形式出现在该脚本源码里；`--no-x` 在源码有 `--x` 时算有效。
 - 派活脚本（`agent_config.py`、`agent_run.py`）：
   - `lanes` 跳过坏掉的线路、留下能用的：输出 `available`、`lanes`（可用线路）和 `skipped`（被跳过的线路和原因）；一条能用的都没有时退出 3，配置可读时仍输出 `auto_panel`。评审面板和派活只用 `lanes` 里的线路，并告诉用户跳过了哪些。
   - Windows 上自动找启动器时，同名的 `.exe` 优先于 `.cmd`、`.bat`；批处理启动器的参数被拒时，在建运行记录、开窗口之前就拒绝，并提示用 `--executable` 指定 `.exe`。

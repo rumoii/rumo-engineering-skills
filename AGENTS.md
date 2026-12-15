@@ -33,9 +33,9 @@ Which rule above a machine check enforces. When a rule marked "none" or "partial
 | --- | --- |
 | No company, product, or host names | `verify_skills.py` private forbidden-terms list (partial; neutral wording is otherwise none) |
 | Private project facts stay in profiles | none |
-| Bundled scripts resolve from the skill directory | `verify_skills.py` checks backticked local script paths and sibling script files or directories in skill Markdown, including default-to-extra dependencies (partial) |
+| Bundled scripts resolve from the skill directory | `verify_skills.py` checks backticked local script paths and sibling script files or directories in skill Markdown, including default-to-extra dependencies, and that each `--option` written after a script name in a code span or fence appears as a quoted literal in that script's source (partial: no subcommands or values) |
 | Installed skills from other sources are preserved | `scripts/tests/test_install_ps1.py`, `test_install_sh.py` (unrelated directories and foreign links) |
-| Frontmatter, metadata, links, catalog well formed | `verify_skills.py` (partial: relative inline links, including angle-bracket destinations, and full or collapsed reference links with local definitions; the quoted `openai.yaml` interface fields it knows, including their placement under `interface`) |
+| Frontmatter, metadata, links, catalog well formed | `verify_skills.py` (partial: relative inline links, including angle-bracket destinations, and full or collapsed reference links with local definitions, with heading anchors into Markdown files; the quoted `openai.yaml` interface fields it knows, including their placement under `interface`) |
 | Installers work | `scripts/tests/test_install_ps1.py`, `test_install_sh.py` |
 | Description changes get a real-client trigger run | none (`CONTRIBUTING.md` acceptance) |
 | No credentials or private keys committed | `verify_skills.py` credential-file and key/token patterns |
