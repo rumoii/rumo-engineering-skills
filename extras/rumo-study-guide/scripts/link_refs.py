@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add source links to data-p anchors without serializing the document."""
+"""Update source links in a UTF-8 HTML guide in place while preserving unrelated markup."""
 
 from __future__ import annotations
 
@@ -76,13 +76,20 @@ class Links(HTMLParser):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("guide", type=Path)
-    parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--alias", action="append", default=[], metavar="X=prefix/")
-    parser.add_argument("--template", default="vscode://file/{abs}:{line}")
-    parser.add_argument("--web-template")
-    parser.add_argument("--commit")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Both templates support {abs}, {path}, and {line}, plus {commit} when supplied. "
+        "Exit codes are 0 for a successful update or help, 1 for a failed update, and 2 for invalid arguments.",
+    )
+    parser.add_argument("guide", type=Path, help="HTML guide containing data-p source anchors (required).")
+    parser.add_argument("--root", required=True, type=Path, help="Source directory (required).")
+    parser.add_argument(
+        "--alias", action="append", default=[], metavar="X=prefix/",
+        help="Map an alias to a source path prefix (repeatable, default: no aliases). The last definition wins.",
+    )
+    parser.add_argument("--template", default="vscode://file/{abs}:{line}", help="Template for href (default: %(default)s).")
+    parser.add_argument("--web-template", help="Template for browser links stored in data-web (default: unset).")
+    parser.add_argument("--commit", help="Value for the {commit} field (default: unset).")
     args = parser.parse_args()
     try:
         aliases = {}

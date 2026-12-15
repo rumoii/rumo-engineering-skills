@@ -5,6 +5,8 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const usage = 'Usage: node check_render.mjs <guide.html> [--out <dir>]';
+
 function parseArgs(args) {
   let guide;
   let out;
@@ -15,10 +17,10 @@ function parseArgs(args) {
     } else if (!arg.startsWith('-') && !guide) {
       guide = resolve(arg);
     } else {
-      throw new Error('Usage: node check_render.mjs <guide.html> [--out <dir>]');
+      throw new Error(usage);
     }
   }
-  if (!guide) throw new Error('Usage: node check_render.mjs <guide.html> [--out <dir>]');
+  if (!guide) throw new Error(usage);
   return { guide, out };
 }
 
@@ -260,10 +262,24 @@ async function checkInteractions(browser, url) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help')) {
+    console.log(`${usage}
+
+Check a local HTML guide's rendering and interactions with existing Playwright and Chromium.
+
+  <guide.html>  Path to a local HTML guide (required).
+  --out <dir>   Save screenshots to this directory (default: no screenshots).
+  --help        Show this help and exit.
+
+PLAYWRIGHT_MODULE can point to an absolute Playwright module directory (default: Node module resolution).
+Exit codes are 0 for a passed check or help, 1 for invalid input or a failed check, and 2 for an unavailable Playwright module.`);
+    return 0;
+  }
   const results = { combinations: [], interactions: {}, issues: [] };
   let options;
   try {
-    options = parseArgs(process.argv.slice(2));
+    options = parseArgs(args);
     if (!(await stat(options.guide)).isFile()) throw new Error('guide is not a file');
   } catch (error) {
     results.issues.push({ type: 'input-error', message: error.message });

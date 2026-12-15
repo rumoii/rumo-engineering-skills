@@ -45,10 +45,10 @@ py -3 <skill-dir>\scripts\resolve_profile.py --cwd <project-path> --section runt
 python3 <skill-dir>/scripts/resolve_profile.py --cwd <project-path> --section runtime
 ```
 
-The command prints JSON metadata only. It never prints credential values. A missing profile is not an error for a generic workflow: continue from repository discovery and ask only for facts that cannot be established safely.
+The command prints JSON metadata only. It never prints credential values. Each script's `--help` lists its options, defaults, and exit codes. A missing profile is not an error for a generic workflow: continue from repository discovery and ask only for facts that cannot be established safely.
 
 ## Profile Contract
 
 Each profile directory contains `project.json`, `frontend.json`, `backend.json`, `runtime.json`, and `data.json`. Their contents may remain empty until the corresponding project facts exist. `documents.json` is optional. Large project guidance belongs under `references/` and is referenced by relative path from those JSON files.
 
-Credentials may exist only in a local ignored file or a private profiles checkout. Treat `credentials.md`, `credentials.env`, and equivalent files as secrets: load only when the requested operation needs them, never print them, and never copy them into the skills repository, logs, reports, tests, or generated evidence.
+Keep credential fields out of the profile JSON. The validator and resolver reject a populated secret field whatever its naming style (`api_key`, `apiKey`, `client-secret`) and whether its value is text, a number, an object, or a list; refer to credentials with fields such as `api_key_env` or `client_secret_file`. Credentials may exist only in a local ignored file or a private profiles checkout. Treat `credentials.md`, `credentials.env`, and equivalent files as secrets: load only when the requested operation needs them, never print them, and never copy them into the skills repository, logs, reports, tests, or generated evidence.

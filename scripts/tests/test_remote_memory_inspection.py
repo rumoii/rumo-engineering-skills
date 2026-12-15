@@ -6,8 +6,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 
 
 SCRIPT = (
@@ -45,6 +49,26 @@ class RemoteMemoryOutputPathTests(unittest.TestCase):
 
 
 class RemoteMemoryScriptTests(unittest.TestCase):
+    def test_ssh_stdin_sends_utf8_lf_bytes(self) -> None:
+        local_run = subprocess.run
+
+        def capture_stdin(command, **kwargs):
+            self.assertEqual(command, ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "root@test.invalid", "sh", "-s"])
+            return local_run(
+                [sys.executable, "-c", "import sys; print(sys.stdin.buffer.read().hex())"], **kwargs,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            arguments = [str(SCRIPT), "--host", "test.invalid", "--output-dir", directory]
+            with patch.object(sys, "argv", arguments), patch.object(REMOTE_MEMORY.subprocess, "run", side_effect=capture_stdin), redirect_stdout(StringIO()):
+                self.assertEqual(REMOTE_MEMORY.main(), 0)
+            capture = next(Path(directory).glob("*/remote-output.txt"))
+            transmitted = bytes.fromhex(capture.read_text(encoding="utf-8"))
+
+        self.assertTrue(transmitted.startswith(b"set -eu\n"), transmitted[:30])
+        self.assertNotIn(b"\r\n", transmitted)
+        self.assertEqual(transmitted, REMOTE_MEMORY.remote_script("", "", 30).encode("utf-8"))
+
     def test_script_collects_no_command_lines_or_raw_log_lines(self) -> None:
         script = REMOTE_MEMORY.remote_script("/srv/app", "/var/log/app", 30)
 

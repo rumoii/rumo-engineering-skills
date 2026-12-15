@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,25 +14,29 @@ from pathlib import Path
 REQUIRED_FILES = ("project.json", "frontend.json", "backend.json", "runtime.json", "data.json")
 SECRET_FIELD_NAMES = {"password", "token", "secret", "private_key", "api_key"}
 SECRET_FIELD_SUFFIXES = ("_password", "_token", "_secret", "_private_key", "_api_key")
+COMPACT_SECRET_FIELD_NAMES = {"apikey", "accesstoken", "clientsecret", "privatekey"}
 FORBIDDEN_TRACKED_NAMES = {"credentials.md", "credentials.env", "secrets.env", "pwd.md"}
 
 
 def _secret_value_errors(value: object, key: str, path: Path, errors: list[str]) -> None:
+    if key:
+        normalized = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", key)
+        normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", normalized)
+        normalized = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
+        secret_field = (
+            normalized in SECRET_FIELD_NAMES
+            or normalized.replace("_", "") in COMPACT_SECRET_FIELD_NAMES
+            or normalized.endswith(SECRET_FIELD_SUFFIXES)
+        )
+        if secret_field and not (isinstance(value, str) and not value.strip()):
+            errors.append(f"{path}: possible plaintext secret in field {key!r}")
+            return
     if isinstance(value, dict):
         for child_key, child_value in value.items():
             _secret_value_errors(child_value, str(child_key), path, errors)
-        return
-    if isinstance(value, list):
+    elif isinstance(value, list):
         for item in value:
-            _secret_value_errors(item, key, path, errors)
-        return
-    if not isinstance(value, str) or not value.strip():
-        return
-    normalized = key.lower()
-    if normalized.endswith("_env") or normalized.endswith("_file"):
-        return
-    if normalized in SECRET_FIELD_NAMES or normalized.endswith(SECRET_FIELD_SUFFIXES):
-        errors.append(f"{path}: possible plaintext secret in field {key!r}")
+            _secret_value_errors(item, "", path, errors)
 
 
 def validate_profile(profile: Path) -> list[str]:
@@ -98,8 +103,11 @@ def validate_root(root: Path) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profiles-root", type=Path, required=True)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Exit codes are 0 when validation passes, 1 when validation fails, and 2 for invalid arguments.",
+    )
+    parser.add_argument("--profiles-root", type=Path, required=True, help="Directory containing profiles/ (required).")
     args = parser.parse_args()
     root = args.profiles_root.expanduser().resolve()
     errors = validate_root(root)

@@ -656,10 +656,16 @@ fi
 if [ "$UNINSTALL" -eq 1 ]; then BASELINE_MODE=remove; fi
 BASELINE_SCRIPT="$REPO_PATH/skills/rumo-coding-guidelines/scripts/baseline_block.py"
 BASELINE_WORK=""
+BASELINE_LEFT_IN_PLACE=""
 if [ "$SYNC_CODEX" -eq 1 ]; then plan_baseline "$CODEX_HOME_DIR/AGENTS.md" 0; fi
 if [ "$SYNC_CLAUDE" -eq 1 ]; then plan_baseline "$CLAUDE_HOME_DIR/CLAUDE.md" "$SKIP_CLAUDE_LINKS"; fi
 if [ "$UNINSTALL" -eq 1 ] && [ -n "$BASELINE_WORK" ] && [ ! -f "$BASELINE_SCRIPT" ]; then
-  printf 'Baseline helper not found: %s. Remove the baseline block by hand from:\n%s\n' "$BASELINE_SCRIPT" "${BASELINE_WORK#"$NEWLINE"}"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'Baseline helper not found: %s. Remove the baseline block by hand from:\n%s\n' "$BASELINE_SCRIPT" "${BASELINE_WORK#"$NEWLINE"}"
+  else
+    printf 'Baseline helper not found: %s.\n' "$BASELINE_SCRIPT"
+  fi
+  BASELINE_LEFT_IN_PLACE="$BASELINE_WORK"
   BASELINE_WORK=""
 fi
 if [ "$PROFILES_REPO_EXPLICIT" -eq 1 ] || [ -n "$BASELINE_WORK" ]; then resolve_python; fi
@@ -756,6 +762,16 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 if [ "$UNINSTALL" -eq 1 ]; then
+  if [ -n "$BASELINE_LEFT_IN_PLACE" ]; then
+    paths=""
+    while IFS= read -r instruction; do
+      if [ -n "$instruction" ]; then paths="${paths:+$paths, }$instruction"; fi
+    done <<EOF
+$BASELINE_LEFT_IN_PLACE
+EOF
+    printf 'The baseline block in %s was left in place and must be removed by hand.\n' "$paths"
+    exit 1
+  fi
   echo 'Rumo skills uninstalled.'
   echo "Kept: the repository at $REPO_PATH, ~/.rumo-engineering-skills/config.json, and any project profiles. Delete them by hand if you no longer need them."
   exit 0

@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Check data-p/data-l/data-s references against UTF-8 files inside --root.
-
-Usage: python verify_refs.py guide.html --root source --alias X=src/
-"""
+"""Verify source paths, line numbers, and text in a local HTML guide's references."""
 
 from __future__ import annotations
 
@@ -50,11 +47,19 @@ def one_line(value: str | None) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("guide", type=Path)
-    parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--alias", action="append", default=[], metavar="X=prefix/")
-    parser.add_argument("--allow-empty", action="store_true")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Exit codes are 0 for a successful check or help, 1 for failed verification, and 2 for invalid arguments.",
+    )
+    parser.add_argument("guide", type=Path, help="UTF-8 HTML guide with data-p, data-l, and data-s references (required).")
+    parser.add_argument("--root", required=True, type=Path, help="Source directory (required).")
+    parser.add_argument(
+        "--alias", action="append", default=[], metavar="X=prefix/",
+        help="Map an alias to a source path prefix (repeatable, default: no aliases). The last definition wins.",
+    )
+    parser.add_argument(
+        "--allow-empty", action="store_true", help="Accept a guide with no references (default: require references).",
+    )
     args = parser.parse_args()
     aliases = {}
     for value in args.alias:

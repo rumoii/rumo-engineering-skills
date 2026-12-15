@@ -17,6 +17,8 @@ from typing import Iterator
 
 
 NUMBER_RE = re.compile(r"^\s*(\d+)[.)、]\s*")
+# Stored lines always have a report number. Input lines may start with a version.
+ITEM_NUMBER_RE = re.compile(r"^\s*\d+(?:\.(?!\d)|[)、])\s*")
 
 
 def state_dir() -> Path:
@@ -94,7 +96,7 @@ def load_config() -> Path:
 
 def normalize_item(item: str) -> str:
     value = item.strip().replace("\r\n", "\n").replace("\r", "\n")
-    value = NUMBER_RE.sub("", value, count=1)
+    value = ITEM_NUMBER_RE.sub("", value, count=1)
     return value.strip()
 
 

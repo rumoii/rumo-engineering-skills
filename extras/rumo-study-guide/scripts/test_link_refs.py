@@ -46,6 +46,22 @@ class LinkRefsTest(unittest.TestCase):
         parser.feed(self.guide.read_bytes().decode("utf-8"))
         return values
 
+    def test_help_explains_options_defaults_and_exit_codes(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"], cwd=self.base,
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        help_text = " ".join(result.stdout.split())
+        for phrase in (
+            "--root ROOT Source directory (required)", "--alias X=prefix/", "default: no aliases",
+            "default: vscode://file/{abs}:{line}", "--web-template WEB_TEMPLATE Template for browser links",
+            "--commit COMMIT Value for the {commit} field (default: unset)",
+            "Exit codes are 0", "1 for", "2 for",
+        ):
+            self.assertIn(phrase, help_text)
+
     def test_default_with_and_without_href(self) -> None:
         result = self.run_link('<a data-p="sample.py" data-l="2">源码</a>'
                                '<a href="#old" data-p="sample.py" data-l="1">old</a>')

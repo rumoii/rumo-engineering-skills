@@ -367,16 +367,41 @@ def disabled_reason(adapter: dict) -> str | None:
     return None
 
 
+def workspace_resume_settings(adapter: dict) -> tuple:
+    access = "workspace-write"
+    return (
+        adapter["access"][access],
+        (adapter.get("resume_access") or adapter["access"])[access],
+        adapter.get("resume"),
+        adapter.get("interactive"),
+        {**adapter.get("env", {}), **adapter.get("access_env", {}).get(access, {})},
+    )
+
+
 def run_disabled_reason(meta: dict, run_dir: Path) -> str | None:
     # Current safety requirements can refuse a saved snapshot, but never replace its argv or permissions.
-    saved = disabled_reason(meta["adapter"])
+    saved = meta["adapter"]
     current = load_adapters(str(run_dir.parent)).get(meta["cli"])
-    reason = saved or (disabled_reason(current["adapter"]) if current else None)
+    adapter = current["adapter"] if current else {}
+    reason = disabled_reason(saved) or disabled_reason(adapter)
     if reason:
         return reason
-    contract = current["adapter"].get("resume_contract") if current else None
-    if contract is not None and meta["adapter"].get("resume_contract") != contract:
-        return "resume_contract differs from the current adapter; start a new run"
+    contract = adapter.get("resume_contract")
+    access = meta["access"]
+    usable = bool(current and not current["problems"])
+    if saved.get("resume_contract") != contract:
+        reason = "resume_contract differs from the current adapter"
+    elif usable and access not in adapter["access"]:
+        reason = f"the current adapter no longer offers {access}"
+    elif access == "workspace-write":
+        if not usable:
+            reason = "no usable current adapter can confirm workspace-write"
+        elif not contract and (validate_adapter(saved) or access not in saved["access"]
+                               or workspace_resume_settings(saved) != workspace_resume_settings(adapter)):
+            reason = "workspace-write resume settings differ from the current adapter"
+    if reason:
+        return (f"{reason}. Start a new run with "
+                f"agent_run.py start {meta['cli']} --cwd <dir> --prompt-file <brief> --access read-only")
     return None
 
 
@@ -547,21 +572,70 @@ def private_write(path: Path, data: bytes) -> None:
         handle.write(data)
 
 
-def write_json(path: Path, data: object) -> None:
-    tmp = path.with_name(path.name + f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    try:
-        private_write(tmp, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+class RecordDiagnostics:
+    """Track the lock and commit point for one record command."""
+
+    def __init__(self) -> None:
+        self.meta_replaced = False
+        self.begin_lock()
+
+    def begin_lock(self) -> None:
+        self.requested = time.monotonic()
+        self.acquired: float | None = None
+        self.acquired_at: str | None = None
+        self.released: float | None = None
+
+    def report(self, operation: str, path: Path, error: OSError) -> None:
+        acquired = self.acquired
+        end = self.released if self.released is not None else time.monotonic()
+        entry = {
+            "operation": operation, "path": str(path), "winerror": getattr(error, "winerror", None),
+            "errno": error.errno, "writer_pid": os.getpid(),
+            "lock_acquired_at": self.acquired_at,
+            "lock_wait_ms": round(((acquired if acquired is not None else end) - self.requested) * 1000, 3),
+            "lock_held_ms": round((end - acquired) * 1000, 3) if acquired is not None else None,
+            "lock_holder_pid": os.getpid() if acquired is not None and self.released is None else None,
+            "meta_replaced": self.meta_replaced,
+        }
+        try:
+            print("record I/O failure: " + json.dumps(entry), file=sys.stderr, flush=True)
+        except OSError:
+            pass  # A diagnostic must never replace the original I/O error.
 
 
 @contextmanager
-def record_lock(run_dir: Path):
+def record_io(operation: str, path: Path, diagnostics: RecordDiagnostics | None):
+    try:
+        yield
+    except OSError as exc:
+        if diagnostics is not None:
+            diagnostics.report(operation, path, exc)
+        raise
+
+
+def write_json(path: Path, data: object, diagnostics: RecordDiagnostics | None = None) -> None:
+    tmp = path.with_name(path.name + f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    try:
+        private_write(tmp, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        with record_io("os.replace", path, diagnostics):
+            os.replace(tmp, path)
+        if diagnostics is not None:
+            diagnostics.meta_replaced = True
+    finally:
+        with record_io("unlink", tmp, diagnostics):
+            tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def record_lock(run_dir: Path, diagnostics: RecordDiagnostics | None = None):
     """OS-owned lock: a crashed writer releases it without deleting a lock file."""
     if not (run_dir / "meta.json").is_file():
         raise Refused(f"no run record at {run_dir}")
-    with private_open(run_dir / ".lock", "a+b") as handle:
+    path = run_dir / ".lock"
+    if diagnostics is not None:
+        diagnostics.begin_lock()
+    handle = private_open(path, "a+b")
+    try:
         if handle.tell() == 0:
             handle.write(b"\0")
             handle.flush()
@@ -580,14 +654,23 @@ def record_lock(run_dir: Path):
                 if time.monotonic() >= deadline:
                     raise Refused("run record is busy; inspect status before retrying")
                 time.sleep(0.02)
+        if diagnostics is not None:
+            diagnostics.acquired = time.monotonic()
+            diagnostics.acquired_at = now()
         try:
             yield
         finally:
-            if os.name == "nt":
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            with record_io("unlock", path, diagnostics):
+                if os.name == "nt":
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            if diagnostics is not None:
+                diagnostics.released = time.monotonic()
+    finally:
+        with record_io("close", path, diagnostics):
+            handle.close()
 
 
 def load_meta(run_dir: Path) -> dict:
@@ -638,15 +721,25 @@ def read_events(path: Path) -> tuple[list[dict], int, str]:
 
 # --- Processes --------------------------------------------------------------
 
+def is_batch_launcher(path: str) -> bool:
+    return Path(path).suffix.lower() in (".cmd", ".bat")
+
+
 def resolve_executable(adapter: dict, override: str | None) -> list[str]:
     if override:
         path = Path(override).resolve()
         if not path.is_file():
             raise Refused(f"executable not found: {override}")
         return [sys.executable, str(path)] if path.suffix.lower() == ".py" else [str(path)]
-    found = shutil.which(adapter["executable"])
+    name = adapter["executable"]
+    found = shutil.which(name)
+    if os.name == "nt" and found and is_batch_launcher(found):
+        direct_name = Path(name).with_name(Path(found).with_suffix(".exe").name)
+        direct = shutil.which(str(direct_name))
+        if direct and Path(direct).suffix.lower() == ".exe":
+            found = direct
     if not found:
-        raise Refused(f"{adapter['executable']} is not installed or not on PATH")
+        raise Refused(f"{name} is not installed or not on PATH")
     return [str(Path(found).resolve())]
 
 
@@ -766,10 +859,11 @@ def stop_tree(pid: int, marker: str | None) -> None:
 
 def refuse_batch_shell_syntax(executable: list[str], argv: list[str]) -> None:
     # Windows executes batch launchers through cmd even with shell=False.
-    if Path(executable[0]).suffix.lower() in (".cmd", ".bat") and any(
+    if is_batch_launcher(executable[0]) and any(
         re.search(r'[&|<>^%!"\r\n]', token) for token in argv
     ):
-        raise Refused("batch launcher arguments contain shell syntax; use a direct executable instead")
+        raise Refused('batch launcher arguments contain shell syntax. Pass an absolute .exe path with '
+                      '--executable "C:\\path\\to\\cli.exe" on start or open.')
 
 
 def check_timeout(timeout: float | None) -> None:
@@ -778,23 +872,30 @@ def check_timeout(timeout: float | None) -> None:
         raise Refused("timeout must be finite and greater than zero")
 
 
-def run_turn(run_dir: Path, meta: dict, kind: str, prompt: str, timeout: float | None) -> int:
-    check_timeout(timeout)
+def turn_argv(run_dir: Path, meta: dict, kind: str, number: int) -> list[str]:
     adapter = meta["adapter"]
     problems = validate_adapter(adapter)
     if problems:
         raise Refused("recorded adapter is invalid: " + "; ".join(problems))
-    if reason := run_disabled_reason(meta, run_dir):
-        raise Refused(f"adapter {meta['cli']!r} is disabled: {reason}")
-    require_process_identity()
-    number = len(meta["turns"]) + 1
-    turn_dir = run_dir / "turns" / str(number)
-    prompt_path = turn_dir / "prompt.md"
+    prompt_path = run_dir / "turns" / str(number) / "prompt.md"
     argv = [*meta["executable"], *render(
         adapter, kind, meta["access"], meta["cwd"], meta.get("model"), meta.get("session_id"), str(prompt_path),
         effort=meta.get("effort"),
     )]
     refuse_batch_shell_syntax(meta["executable"], argv)
+    return argv
+
+
+def run_turn(run_dir: Path, meta: dict, kind: str, prompt: str, timeout: float | None) -> int:
+    check_timeout(timeout)
+    if reason := run_disabled_reason(meta, run_dir):
+        raise Refused(f"adapter {meta['cli']!r} is disabled: {reason}")
+    require_process_identity()
+    adapter = meta["adapter"]
+    number = len(meta["turns"]) + 1
+    turn_dir = run_dir / "turns" / str(number)
+    prompt_path = turn_dir / "prompt.md"
+    argv = turn_argv(run_dir, meta, kind, number)
 
     kwargs: dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     kwargs["env"] = child_environment(adapter, meta["access"], meta["cwd"])
@@ -905,19 +1006,20 @@ def interactive_argv(meta: dict, session: str) -> list[str]:
     return [*executable, *(t.replace("{session}", session) for t in template)]
 
 
-def summary(run_dir: Path, *, turn: dict | None = None) -> dict:
-    with record_lock(run_dir):
+def summary(run_dir: Path, *, turn: dict | None = None, diagnostics: RecordDiagnostics | None = None) -> dict:
+    with record_lock(run_dir, diagnostics):
         meta = load_meta(run_dir)
     if turn is None:
         turn = meta["turns"][-1] if meta["turns"] else {}
-    final = run_dir / "turns" / str(turn.get("number", 0)) / "final.md"
+    turn_dir = run_dir / "turns" / str(turn.get("number", 0))
+    final = turn_dir / "final.md"
     session = meta.get("session_id")
     reason = run_disabled_reason(meta, run_dir)
     info = {
         "run_id": meta["run_id"], "run_dir": str(run_dir), "cli": meta["cli"], "verified": meta["adapter"].get("verified"),
         "mode": meta.get("mode", "headless"), "created_at": meta.get("created_at"), "cwd": meta["cwd"], "access": meta["access"], "model": meta.get("model"), "effort": meta.get("effort"), "session_id": session,
         "turn": turn.get("number"), "state": turn.get("state"), "exit_code": turn.get("exit_code"),
-        "error": turn.get("error"), "final_file": str(final) if final.is_file() else None,
+        "error": safe_turn_error(meta["cli"], turn, turn_dir), "final_file": str(final) if final.is_file() else None,
     }
     if turn.get("state") in RUNNING or turn.get("state") == "created":
         info["process_status"] = process_status(turn)
@@ -1025,26 +1127,27 @@ def cmd_start(args: argparse.Namespace) -> int:
     if args.access not in adapter["access"]:
         raise Refused(f"{args.cli} does not offer {args.access}; it offers {', '.join(adapter['access'])}")
     exe = resolve_executable(adapter, args.executable)
-    report = check(entry, exe)
-    if not report["ok"]:
-        raise Refused(f"{args.cli} failed the preflight check: {json.dumps(report, ensure_ascii=False)}")
     cwd = Path(args.cwd).resolve()
     if not cwd.is_dir():
         raise Refused(f"working directory not found: {cwd}")
     if args.model and args.model.startswith("-"):
         raise Refused("model must not start with '-'")
-    render(adapter, "start", args.access, str(cwd), args.model, None, None, effort=args.effort)
-    prompt = read_prompt(args.prompt_file)
     run_id = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.cli}-{secrets.token_hex(3)}"
     run_dir = runs_root(args.runs_dir) / run_id
-    private_mkdir(run_dir.parent, exist_ok=True)
-    private_mkdir(run_dir)
     meta = {
         "run_id": run_id, "cli": args.cli, "adapter_path": entry["path"], "adapter": adapter, "executable": exe,
-        "version": report["version"], "cwd": str(cwd), "access": args.access, "model": args.model, "effort": args.effort,
+        "cwd": str(cwd), "access": args.access, "model": args.model, "effort": args.effort,
         "session_id": str(uuid.uuid4()) if adapter["session"]["source"] == "preassign" else None,
         "created_at": now(), "turns": [], "outcomes": [],
     }
+    turn_argv(run_dir, meta, "start", 1)
+    report = check(entry, exe)
+    if not report["ok"]:
+        raise Refused(f"{args.cli} failed the preflight check: {json.dumps(report, ensure_ascii=False)}")
+    prompt = read_prompt(args.prompt_file)
+    meta["version"] = report["version"]
+    private_mkdir(run_dir.parent, exist_ok=True)
+    private_mkdir(run_dir)
     write_json(run_dir / "meta.json", meta)
     extra = {"window": open_watch_window(run_dir, 1)} if args.window else {}
     if args.detach:
@@ -1079,10 +1182,12 @@ def cmd_resume(args: argparse.Namespace) -> int:
         raise Refused("no session ID was recorded, so there is nothing to resume; start a new run")
     prompt = read_prompt(args.prompt_file)
     check_timeout(args.timeout)
-    extra = {"window": open_watch_window(run_dir, len(meta["turns"]) + 1)} if args.window else {}
+    number = len(meta["turns"]) + 1
+    turn_argv(run_dir, meta, "resume", number)
+    extra = {"window": open_watch_window(run_dir, number)} if args.window else {}
     if args.detach:
         return run_detached(run_dir, "resume", args.prompt_file, args.timeout, extra)
-    announce(run_dir, len(meta["turns"]) + 1, extra.get("window"))
+    announce(run_dir, number, extra.get("window"))
     code = run_turn(run_dir, meta, "resume", prompt, args.timeout)
     print(json.dumps({**summary(run_dir), **extra}, ensure_ascii=False, indent=2))
     return code
@@ -1196,7 +1301,7 @@ class TurnFollower:
                 self.consume(chunk)
         state = turn.get("state")
         self.reported_marker = turn.get("reported_marker")
-        if state in TERMINAL or (self.until_report and turn.get("reported_at")):
+        if state in TERMINAL or (self.until_report and state != "cancelling" and turn.get("reported_at")):
             return turn, None
         if state == "created" and "pid" not in turn:
             problem = f"turn {self.number} was created but never launched; inspect status"
@@ -1338,6 +1443,14 @@ def grok_failure_reason(error: str | None, stderr_path: Path) -> str:
     return "no usable reply · 未取得回复 (see stderr.log)"
 
 
+def safe_turn_error(cli: str, turn: dict, turn_dir: Path) -> str | None:
+    error = turn.get("error")
+    if cli == "grok" and turn.get("state") == "failed":
+        return grok_failure_reason(error, turn_dir / "stderr.log")
+    # Arbitrary CLI diagnostics can contain secrets in any format. Keep the original in the run record.
+    return "CLI error (see private run logs)" if error else None
+
+
 class TurnView:
     """Renders one turn's output as progress lines, each prefixed with `label` when several runs share a screen."""
 
@@ -1425,8 +1538,7 @@ class TurnView:
         if self.area:
             title = f"\x1b[1;{32 if code == 0 else 33 if code == 3 else 31}m{title}\x1b[0m"
         self.say(f"{title}  {' · '.join(details)}")
-        if state == "failed" and self.meta["cli"] == "grok":
-            reason = grok_failure_reason(turn.get("error"), self.turn_dir / "stderr.log")
+        if reason := safe_turn_error(self.meta["cli"], turn, self.turn_dir):
             self.say(f"error 错误: {reason}")
         self.say(f"result 结果: {final if final.is_file() else 'none'}")
         self.say("Tell the agent that started this run · 去告诉发起它的 agent")
@@ -1532,9 +1644,11 @@ def cmd_wait(args: argparse.Namespace) -> int:
     if problem:
         info["problem"] = problem
     print(json.dumps(info, ensure_ascii=False, indent=2))
-    if turn.get("reported_at"):
+    if problem:
+        return 2
+    if turn.get("reported_at") and turn["state"] not in ("cancelled", "abandoned"):
         return 0
-    return 2 if problem else turn_code(turn["state"], turn.get("exit_code"))
+    return turn_code(turn["state"], turn.get("exit_code"))
 
 
 def windows_desktop() -> str | None:
@@ -1671,9 +1785,6 @@ def cmd_open(args: argparse.Namespace) -> int:
     if args.access not in adapter["access"]:
         raise Refused(f"{args.cli} does not offer {args.access}; it offers {', '.join(adapter['access'])}")
     exe = resolve_executable(adapter, args.executable)
-    report = check(entry, exe)
-    if not report["ok"]:
-        raise Refused(f"{args.cli} failed the preflight check: {json.dumps(report, ensure_ascii=False)}")
     cwd = Path(args.cwd).resolve()
     if not cwd.is_dir():
         raise Refused(f"working directory not found: {cwd}")
@@ -1689,6 +1800,9 @@ def cmd_open(args: argparse.Namespace) -> int:
     argv = [*exe, *render(adapter, "interactive_start", args.access, str(cwd), args.model, session, None,
                           opening=opening, run_name=run_id, effort=args.effort)]
     refuse_batch_shell_syntax(exe, argv)
+    report = check(entry, exe)
+    if not report["ok"]:
+        raise Refused(f"{args.cli} failed the preflight check: {json.dumps(report, ensure_ascii=False)}")
     private_mkdir(run_dir.parent, exist_ok=True)
     private_mkdir(prompt_path.parent)
     write_json(run_dir / "meta.json", {
@@ -1795,17 +1909,23 @@ def cmd_host(args: argparse.Namespace) -> int:
                     started_at=started.isoformat() if report_path is not None else now())
         write_json(run_dir / "meta.json", meta)
 
-    def record_closed(by: str, **fields: object) -> None:
+    def record_closed(by: str, **fields: object) -> str | None:
         # The first ending wins: a window close recorded first is not overwritten by the CLI's exit.
         try:
             with record_lock(run_dir):
                 meta = load_meta(run_dir)
                 turn = meta["turns"][number - 1]
-                if turn.get("state") not in TERMINAL:
-                    turn.update(state="closed", ended_at=now(), closed_by=by, **fields)
+                state = turn["state"]
+                if state not in TERMINAL:
+                    state = "cancelled" if state == "cancelling" else "closed"
+                    ended_at = now()
+                    if state == "cancelled":
+                        turn["cancelled_at"] = ended_at
+                    turn.update(state=state, ended_at=ended_at, closed_by=by, **fields)
                     write_json(run_dir / "meta.json", meta)
+                return state
         except (Refused, OSError):
-            pass
+            return None
 
     on_window_close(record_closed)
     # Ctrl+C belongs to the CLI in this console; a Python handler, unlike SIG_IGN, is not inherited.
@@ -1833,8 +1953,9 @@ def cmd_host(args: argparse.Namespace) -> int:
                     break
         else:
             exit_code = cli.wait()
-        record_closed("cli-exit", exit_code=exit_code)
-        print(f"\n{meta['cli']} exited with code {exit_code}; run {meta['run_id']} is recorded as closed.", flush=True)
+        state = record_closed("cli-exit", exit_code=exit_code)
+        result = f"is recorded as {state}" if state else "could not be updated"
+        print(f"\n{meta['cli']} exited with code {exit_code}. Run {meta['run_id']} {result}.", flush=True)
         code = 0
     hold_window("press Enter to close this window")
     return code
@@ -1888,11 +2009,12 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 
 def cmd_record(args: argparse.Namespace) -> int:
     run_dir = run_path(args)
-    with record_lock(run_dir):
+    diagnostics = RecordDiagnostics()
+    with record_lock(run_dir, diagnostics):
         meta = load_meta(run_dir)
         meta.setdefault("outcomes", []).append({"at": now(), "outcome": args.outcome, "note": args.note})
-        write_json(run_dir / "meta.json", meta)
-    print(json.dumps(summary(run_dir), ensure_ascii=False, indent=2))
+        write_json(run_dir / "meta.json", meta, diagnostics)
+    print(json.dumps(summary(run_dir, diagnostics=diagnostics), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1911,96 +2033,102 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("list", help="List adapters with their source, verification, access levels, and whether the CLI is installed.")
-    p.add_argument("--runs-dir")
+    def command(name: str, description: str, exit_codes: str) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=argparse.SUPPRESS if name.startswith("_") else description,
+                           description=description, epilog=f"Exit codes {exit_codes}.")
+        p.add_argument("--runs-dir", help=f"Directory for run records (default {RUNS_DIR_ENV} or ~/.rumo-agent-runs).")
+        return p
 
-    p = sub.add_parser("show", help="Print the exact command a run would execute, without running it.")
-    p.add_argument("cli")
-    p.add_argument("--executable", help="Path to the CLI when it is not on PATH.")
-    p.add_argument("--access", required=True, choices=ACCESS_LEVELS)
-    p.add_argument("--model")
-    p.add_argument("--effort", help="Reasoning effort; one of the adapter's efforts.")
-    p.add_argument("--cwd")
-    p.add_argument("--runs-dir")
+    cli_name = "Adapter name from agent_run.py list."
+    run_id = "Recorded run ID from agent_run.py runs."
+    executable = "Override the launcher path (default adapter lookup on PATH)."
+    prompt = "Path to the UTF-8 brief (required)."
+    timeout = "Seconds before stopping the turn (default no timeout)."
+    turn_number = "Turn number (default latest turn)."
+    turn_exit = "0 finished, 1 failed or cancelled, 2 refused, 3 timed out"
+    launch_exit = "0 finished or launched with --detach, 1 failed or cancelled, 2 refused, 3 timed out"
 
-    p = sub.add_parser("check", help="Confirm the CLI is installed and its help lists every flag the adapter uses.")
-    p.add_argument("cli")
-    p.add_argument("--executable", help="Path to the CLI when it is not on PATH.")
-    p.add_argument("--runs-dir")
+    def add_render_options(p: argparse.ArgumentParser, *, required_cwd: bool = True) -> None:
+        p.add_argument("cli", help=cli_name)
+        p.add_argument("--cwd", required=required_cwd,
+                       help="Working directory (required)." if required_cwd else "Working directory (default <cwd> placeholder).")
+        p.add_argument("--access", required=True, choices=ACCESS_LEVELS,
+                       help="Access level offered by the adapter (required).")
+        p.add_argument("--model", help="Model ID. Uses the CLI default when omitted.")
+        p.add_argument("--effort", help="Reasoning effort from the adapter. Uses the CLI default when omitted.")
+        p.add_argument("--executable", help=executable if required_cwd else
+                       "Show an explicit launcher path (default executable name from the adapter).")
 
-    p = sub.add_parser("start", help="Create a run and send its first turn.")
-    p.add_argument("cli")
-    p.add_argument("--cwd", required=True)
-    p.add_argument("--prompt-file", required=True)
-    p.add_argument("--access", required=True, choices=ACCESS_LEVELS)
-    p.add_argument("--model")
-    p.add_argument("--effort", help="Reasoning effort; one of the adapter's efforts.")
-    p.add_argument("--timeout", type=float, help="Stop the turn after this many seconds; by default there is no limit.")
-    p.add_argument("--executable")
-    p.add_argument("--detach", action="store_true", help="Return once the turn launches; a detached recorder finishes it.")
-    p.add_argument("--window", action=argparse.BooleanOptionalAction, default=True,
-                   help="Open a terminal window that watches the turn (default); --no-window leaves progress to `watch`.")
-    p.add_argument("--runs-dir")
+    def add_headless_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--prompt-file", required=True, help=prompt)
+        p.add_argument("--timeout", type=float, help=timeout)
+        p.add_argument("--detach", action="store_true", help="Return when the turn launches (default wait for it to end).")
+        p.add_argument("--window", action=argparse.BooleanOptionalAction, default=True,
+                       help="Open a progress window (default on). Use --no-window to follow with watch.")
 
-    p = sub.add_parser("open", help="Start the CLI interactively in a terminal window the user can see and type into.")
-    p.add_argument("cli")
-    p.add_argument("--cwd", required=True)
-    p.add_argument("--prompt-file", required=True)
-    p.add_argument("--access", required=True, choices=ACCESS_LEVELS)
-    p.add_argument("--model")
-    p.add_argument("--effort", help="Reasoning effort; one of the adapter's efforts.")
-    p.add_argument("--executable")
-    p.add_argument("--report", help="Watch this report path for a completion marker.")
-    p.add_argument("--marker", action="append", help="An exact final line that signals report delivery. Repeat for alternatives.")
-    p.add_argument("--runs-dir")
+    command("list", "List adapters as JSON with their source, verification, access levels, and installation status.",
+            "0 listed, 2 refused")
 
-    p = sub.add_parser("resume", help="Send another turn to the recorded session.")
-    p.add_argument("run_id")
-    p.add_argument("--prompt-file", required=True)
-    p.add_argument("--timeout", type=float, help="Stop the turn after this many seconds; by default there is no limit.")
-    p.add_argument("--detach", action="store_true", help="Return once the turn launches; a detached recorder finishes it.")
-    p.add_argument("--window", action=argparse.BooleanOptionalAction, default=True,
-                   help="Open a terminal window that watches the turn (default); --no-window leaves progress to `watch`.")
-    p.add_argument("--runs-dir")
+    p = command("show", "Print the commands the adapter would run as JSON without invoking the CLI.", "0 printed, 2 refused")
+    add_render_options(p, required_cwd=False)
 
-    p = sub.add_parser("watch", help="Follow a turn's progress until it ends; exits with the turn's code. "
-                       "Without a run ID, follows every active headless run on one screen.")
-    p.add_argument("run_id", nargs="?")
-    p.add_argument("--turn", type=int, help="Turn number; defaults to the latest.")
-    p.add_argument("--hold", action="store_true", help="Wait for Enter before exiting, so a window stays open.")
-    p.add_argument("--runs-dir")
+    p = command("check", "Check the CLI version and required flags using --version and --help.", "0 passed, 2 failed or refused")
+    p.add_argument("cli", help=cli_name)
+    p.add_argument("--executable", help=executable)
 
-    p = sub.add_parser("wait", help="Print the summary when a turn ends or delivers its report; exits 0 on delivery.")
-    p.add_argument("run_id")
-    p.add_argument("--turn", type=int, help="Turn number; defaults to the latest.")
-    p.add_argument("--runs-dir")
+    p = command("start", "Create a run and send its first headless turn.", launch_exit)
+    add_render_options(p)
+    add_headless_options(p)
 
-    p = sub.add_parser("runs", help="List recorded runs, newest first.")
-    p.add_argument("--active", action="store_true", help="Only runs whose last turn is still running.")
-    p.add_argument("--limit", type=int, default=20)
-    p.add_argument("--runs-dir")
+    p = command("open", "Start an interactive CLI in a terminal window the user can see and type into.",
+                "0 interactive or closed normally, 1 failed or cancelled, 2 refused or host launch unconfirmed")
+    add_render_options(p)
+    p.add_argument("--prompt-file", required=True, help=prompt)
+    p.add_argument("--report", help="New absolute report path to watch (default no report tracking). Requires --marker.")
+    p.add_argument("--marker", action="append", help="Exact last nonempty line that signals report delivery. "
+                                                  "Required with --report. Repeat for alternatives.")
 
-    p = sub.add_parser("_host", help=argparse.SUPPRESS)
-    p.add_argument("run_id")
-    p.add_argument("--runs-dir")
+    p = command("resume", "Send another headless turn to the recorded session with its saved settings.", launch_exit)
+    p.add_argument("run_id", help=run_id)
+    add_headless_options(p)
 
-    p = sub.add_parser("_turn", help=argparse.SUPPRESS)
-    p.add_argument("run_id")
-    p.add_argument("--kind", required=True, choices=("start", "resume"))
-    p.add_argument("--prompt-file", required=True)
-    p.add_argument("--timeout", type=float)
-    p.add_argument("--runs-dir")
+    p = command("watch", "Follow recorded progress until the turn ends.",
+                "0 finished or no active runs, 1 failed or cancelled, 2 refused or stalled, 3 timed out, 130 interrupted")
+    p.add_argument("run_id", nargs="?", help="Run to follow (default all active headless runs).")
+    p.add_argument("--turn", type=int, help=f"{turn_number} Requires a run ID.")
+    p.add_argument("--hold", action="store_true", help="Wait for Enter before closing the terminal (default off).")
 
-    for name, text in (("status", "Print the run record summary."), ("cancel", "Stop the run's own process tree, or mark a dead turn abandoned.")):
-        p = sub.add_parser(name, help=text)
-        p.add_argument("run_id")
-        p.add_argument("--runs-dir")
+    p = command("wait", "Print the run summary as JSON when the turn ends or delivers its report.",
+                "0 finished or delivered, 1 failed or cancelled, 2 refused or stalled, 3 timed out, 130 interrupted")
+    p.add_argument("run_id", help=run_id)
+    p.add_argument("--turn", type=int, help=turn_number)
 
-    p = sub.add_parser("record", help="Append the caller's acceptance decision or note to the run.")
-    p.add_argument("run_id")
-    p.add_argument("--outcome", required=True, choices=("accepted", "rejected", "transferred", "note"))
-    p.add_argument("--note", default="")
-    p.add_argument("--runs-dir")
+    p = command("runs", "List recorded runs as JSON, newest first.", "0 listed, 2 refused")
+    p.add_argument("--active", action="store_true", help="Show only active runs (default all runs).")
+    p.add_argument("--limit", type=int, default=20, help="Maximum rows (default %(default)s).")
+
+    p = command("_host", "Internal command that hosts an interactive run opened by open.",
+                "0 host handled CLI exit, 1 CLI failed to launch, 2 refused")
+    p.add_argument("run_id", help=run_id)
+
+    p = command("_turn", "Internal command that records one detached headless turn.", turn_exit)
+    p.add_argument("run_id", help=run_id)
+    p.add_argument("--kind", required=True, choices=("start", "resume"), help="Turn template to run (required).")
+    p.add_argument("--prompt-file", required=True, help=prompt)
+    p.add_argument("--timeout", type=float, help=timeout)
+
+    p = command("status", "Print the latest run summary as JSON.", "0 printed, 2 refused")
+    p.add_argument("run_id", help=run_id)
+
+    p = command("cancel", "Stop the run's own process tree or mark a dead turn abandoned.", "0 recorded, 2 refused or stop failed")
+    p.add_argument("run_id", help=run_id)
+
+    p = command("record", "Append an acceptance decision or note to the run. File I/O diagnostics go to stderr on failure.",
+                "0 recorded, 2 refused or record I/O failed")
+    p.add_argument("run_id", help=run_id)
+    p.add_argument("--outcome", required=True, choices=("accepted", "rejected", "transferred", "note"),
+                   help="Decision to append (required).")
+    p.add_argument("--note", default="", help="Text to attach to the decision (default empty).")
 
     args = parser.parse_args(argv)
     # Callers parse the JSON as UTF-8; on Windows a piped stdout would otherwise use the ANSI code page.

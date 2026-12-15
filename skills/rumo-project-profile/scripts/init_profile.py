@@ -72,13 +72,16 @@ def create_profile(profile_id: str, profiles_root: Path) -> Path:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", required=True, help="new profile id, for example demo-project")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Exit codes are 0 when the profile is created and 2 for invalid arguments or a creation failure.",
+    )
+    parser.add_argument("--profile", required=True, help="New profile ID, such as demo-project (required).")
     parser.add_argument(
         "--profiles-root",
         type=Path,
         default=Path.home() / ".rumo-skill-profiles",
-        help="profile root directory; profiles are created below its profiles/ child",
+        help="Root directory whose profiles/ child will hold the new profile (default: ~/.rumo-skill-profiles).",
     )
     args = parser.parse_args()
     try:

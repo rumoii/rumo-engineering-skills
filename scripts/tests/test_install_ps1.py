@@ -718,6 +718,34 @@ class InstallPowerShellExtrasTests(InstallerUsabilityCases, unittest.TestCase):
             self.assertTrue((self.repo / "skills" / name / "SKILL.md").is_file(), name)
         self.assertTrue((self.repo / "extras" / "rumo-gamma" / "SKILL.md").is_file())
 
+    def test_uninstall_reports_baseline_left_in_place_when_helper_is_missing(self) -> None:
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        codex = self.homes["CodexHome"] / "AGENTS.md"
+        claude = self.homes["ClaudeHome"] / "CLAUDE.md"
+        content = f"{BASELINE_START}\nFixture baseline\n<!-- rumo-engineering-skills:baseline:end -->\n"
+        for path in (codex, claude):
+            path.write_text(content, encoding="utf-8")
+
+        preview = self.run_installer("-Uninstall", "-DryRun")
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertIn(str(codex), preview.stdout)
+        self.assertIn(str(claude), preview.stdout)
+        self.assertEqual(self.installed("CodexHome"), sorted(CORE_SKILLS))
+
+        result = self.run_installer("-Uninstall")
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            f"The baseline block in {codex}, {claude} was left in place and must be removed by hand.",
+        )
+        self.assertNotIn("Rumo skills uninstalled.", result.stdout)
+        for client in self.homes:
+            self.assertEqual(self.installed(client), [])
+        for path in (codex, claude):
+            self.assertEqual(path.read_text(encoding="utf-8"), content)
+
     def test_uninstall_rejects_install_options(self) -> None:
         self.assertEqual(self.run_installer().returncode, 0)
         for extra in (("-Baseline",), ("-Extras", "rumo-gamma"), ("-ReplaceForeignLinks",)):

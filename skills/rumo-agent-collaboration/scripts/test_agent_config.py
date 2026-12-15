@@ -192,6 +192,70 @@ class AgentConfigTest(unittest.TestCase):
         saved = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(saved["auto_panel"], "off")
 
+    def test_lanes_skip_bad_entries_and_keep_a_runnable_review_lane(self) -> None:
+        config = {"version": 1, "auto_panel": "allow", "roles": {
+            "review": [{"cli": "claude", "effort": "retired"}, "broken",
+                       {"cli": "codex", "effort": "high", "executable": str(self.fake)}],
+            "delegate": [{"cli": "no-adapter"}],
+        }}
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        before = self.config.read_bytes()
+        result = self.run_config("lanes", "review")
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout)
+        self.assertEqual((report["role"], report["available"], report["auto_panel"]), ("review", True, "allow"))
+        self.assertEqual([lane["label"] for lane in report["lanes"]], ["codex@high"])
+        self.assertEqual([lane["index"] for lane in report["skipped"]], [1, 2])
+        self.assertIn("does not offer effort 'retired'", report["skipped"][0]["problems"][0])
+        self.assertEqual(report["skipped"][1]["problems"], ["each lane must be an object with a cli"])
+
+        # Use the same fields the panel passes to agent_run, with a fake executable.
+        lane = report["lanes"][0]
+        run = subprocess.run(
+            [sys.executable, str(agent_config.RUNNER), "start", lane["cli"], "--cwd", str(self.config.parent),
+             "--prompt-file", str(self.config), "--access", "read-only", "--effort", lane["effort"],
+             "--executable", lane["executable"], "--runs-dir", str(self.runs), "--no-window"],
+            env={**os.environ, "FAKE_CLI": "codex", "FAKE_MODE": "ok", "FAKE_DIALECT": "codex",
+                 "FAKE_LOG": str(self.log), "RUMO_AGENT_ADAPTERS_DIR": str(self.runs / "no-user-adapters")},
+            capture_output=True, timeout=30,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", "replace"))
+        self.assertEqual(json.loads(run.stdout)["effort"], "high")
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_unavailable_review_still_reports_auto_panel(self) -> None:
+        for lanes in ([], [{"cli": "no-adapter"}]):
+            with self.subTest(lanes=lanes):
+                self.config.write_text(json.dumps({"version": 1, "auto_panel": "off", "roles": {
+                    "review": lanes, "delegate": [{"cli": "codex"}],
+                }}), encoding="utf-8")
+                result = self.run_config("lanes", "review")
+                self.assertEqual(result.returncode, 3, result.stderr.decode("utf-8", "replace"))
+                self.assertTrue(result.stdout, "exit 3 did not include the panel setting")
+                report = json.loads(result.stdout)
+                self.assertEqual((report["available"], report["lanes"], report["auto_panel"]), (False, [], "off"))
+                self.assertEqual(len(report["skipped"]), len(lanes))
+                if lanes:
+                    self.assertEqual(report["skipped"][0]["problems"], ["no adapter named 'no-adapter'"])
+
+    def test_lanes_skip_ambiguous_delegate_labels_only(self) -> None:
+        lanes = [{"cli": "codex", "use": "tests"}, {"cli": "claude", "use": "tests"},
+                 {"cli": "pi", "use": "implementation"}, {"cli": "qwen", "use": []}]
+        self.config.write_text(json.dumps({"version": 1, "roles": {"delegate": lanes}}), encoding="utf-8")
+        result = self.run_config("lanes", "delegate")
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout)
+        self.assertEqual([lane["use"] for lane in report["lanes"]], ["implementation"])
+        self.assertEqual([lane["index"] for lane in report["skipped"]], [1, 2, 4])
+        self.assertIn("distinct use label", report["skipped"][0]["problems"][0])
+
+    def test_lanes_reject_a_broken_file_structure(self) -> None:
+        self.config.write_text('{"version": 1, "roles": {"review": [], "delegate": false}}', encoding="utf-8")
+        result = self.run_config("lanes", "review")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(result.stdout)
+        self.assertIn(b"delegate must be a list of lanes", result.stderr)
+
     def test_the_retired_design_role_is_dropped_on_the_next_write(self) -> None:
         old = {"version": 1, "auto_panel": "ask", "roles": {"design": [{"cli": "codex"}], "review": [{"cli": "codex"}]}}
         self.config.write_text(json.dumps(old), encoding="utf-8")
@@ -253,6 +317,32 @@ class AgentConfigTest(unittest.TestCase):
         self.assertFalse(report["lanes"][0]["probe"]["ok"])
         self.assertIn("probe failed", report["lanes"][0]["problems"])
 
+    def test_model_listing_subprocess_omits_the_starling_token(self) -> None:
+        self.fake.write_text(
+            'import json, os\n'
+            'slug = "unexpected-token" if "STARLING_TOOL_TOKEN" in os.environ else os.environ["FAKE_SETTING"]\n'
+            'print(json.dumps({"models": [{"slug": slug}]}))\n',
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {"STARLING_TOOL_TOKEN": "parent-fixture", "FAKE_SETTING": "fixture-model"}):
+            result = self.run_config("models", "codex", "--executable", str(self.fake))
+            self.assertEqual(os.environ["STARLING_TOOL_TOKEN"], "parent-fixture")
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertEqual(json.loads(result.stdout)["models"], [{"id": "fixture-model", "efforts": []}])
+
+    def test_subcommand_help_explains_purpose_and_exit_codes(self) -> None:
+        for command, purpose in (
+            ("show", "configuration"), ("lanes", "auto_panel"), ("models", "models a CLI offers"),
+            ("check", "candidate"), ("set-role", "role's lanes"), ("set-auto-panel", "multi-model"),
+        ):
+            with self.subTest(command=command):
+                result = self.run_config(command, "--help")
+                self.assertEqual(result.returncode, 0)
+                out = result.stdout.decode("utf-8")
+                self.assertIn(purpose, out)
+                self.assertIn("Exit codes", out)
+        out = self.run_config("check", "--help").stdout.decode("utf-8")
+        self.assertIn("300 seconds", out)
 
 
 class ModelListingTest(unittest.TestCase):

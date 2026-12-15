@@ -39,6 +39,21 @@ class VerifyRefsTest(unittest.TestCase):
         self.assertEqual(sum(line.startswith("FAIL ") for line in result.stdout.splitlines()), 1)
         self.assertIn("1 references checked, 1 failed", result.stdout)
 
+    def test_help_explains_options_defaults_and_exit_codes(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"], cwd=self.base,
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        help_text = " ".join(result.stdout.split())
+        for phrase in (
+            "--root ROOT Source directory (required)", "--alias X=prefix/", "default: no aliases",
+            "--allow-empty Accept a guide with no references (default: require references)",
+            "Exit codes are 0", "1 for", "2 for",
+        ):
+            self.assertIn(phrase, help_text)
+
     def test_all_elements_with_data_p_are_checked(self) -> None:
         result = self.run_verify(
             '<span data-p="sample.py" data-l="2" data-s="你好 &amp; &lt;world&gt;"></span>'

@@ -60,13 +60,13 @@ Checkpoint: the entire core lesson is available offline without scripting.
 
 ### 6. Verify The Artifact
 
-Resolve bundled `scripts/...` paths from this installed skill directory; run build_examples → link_refs → verify_refs → check_render:
-1. When embedding examples, `python scripts/build_examples.py <template.html> --out <guide.html> [--root <dir>]`,
-   where `--root` is the directory the example paths are relative to. Inspect code first; allow only authorized, bounded local runs. Failure or timeout blocks verified output.
-2. For code guides, `python scripts/link_refs.py <guide.html> --root <dir> [--alias X=prefix/]...`.
+Resolve bundled `scripts/...` paths from this installed skill directory; run build_examples → link_refs → verify_refs → check_render. Each script's `--help` lists its options, defaults, and exit codes.
+1. When embedding examples, `python scripts/build_examples.py <template.html> --out <guide.html>`,
+   adding `--root <dir>` when the example paths are relative to a directory other than the template's. Inspect code first; allow only authorized, bounded local runs. Failure or timeout blocks verified output.
+2. For code guides, `python scripts/link_refs.py <guide.html> --root <dir>`.
    Use editor links for readers with local code, switching between VS Code and Cursor; otherwise use fixed-commit web links. Ask when the setup is unknown.
    Read [references/components.md](references/components.md) for link templates and options.
-3. `python scripts/verify_refs.py <guide.html> --root <dir> [--alias X=prefix/]... [--allow-empty]`
+3. `python scripts/verify_refs.py <guide.html> --root <dir>`
    on the built file, where `--root` is the source repository; require references unless the material truly contains none.
 4. `node scripts/check_render.mjs <guide.html> --out <dir>` on the final file.
 Look at the saved screenshots against the design plan: no large empty areas on a wide screen, every figure beside the text it explains, figures legible in both themes.

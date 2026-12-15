@@ -170,11 +170,17 @@ def resolve(args: argparse.Namespace) -> dict[str, object]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cwd", type=Path, default=Path.cwd())
-    parser.add_argument("--profiles-root", type=Path)
-    parser.add_argument("--profile")
-    parser.add_argument("--section", choices=SECTIONS[1:])
+    parser = argparse.ArgumentParser(
+        description="Resolve a private project profile and print its non-secret fields as JSON.",
+        epilog="Exit codes are 0 for a resolved profile and 2 for invalid arguments or a resolution failure.",
+    )
+    parser.add_argument("--cwd", type=Path, default=Path.cwd(), help="Directory used for repository matching (default: current directory).")
+    parser.add_argument(
+        "--profiles-root", type=Path,
+        help="Directory containing profiles/ (default: RUMO_SKILL_PROFILES_REPO, then installer configuration, then standard locations).",
+    )
+    parser.add_argument("--profile", help="Profile ID (default: RUMO_PROJECT_PROFILE or match the current repository).")
+    parser.add_argument("--section", choices=SECTIONS[1:], help="Additional section to include (default: all available sections).")
     args = parser.parse_args()
     try:
         print(json.dumps(resolve(args), ensure_ascii=False, indent=2))

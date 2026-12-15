@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+- 派活脚本（`agent_config.py`、`agent_run.py`）：
+  - `lanes` 跳过坏掉的线路、留下能用的：输出 `available`、`lanes`（可用线路）和 `skipped`（被跳过的线路和原因）；一条能用的都没有时退出 3，配置可读时仍输出 `auto_panel`。评审面板和派活只用 `lanes` 里的线路，并告诉用户跳过了哪些。
+  - Windows 上自动找启动器时，同名的 `.exe` 优先于 `.cmd`、`.bat`；批处理启动器的参数被拒时，在建运行记录、开窗口之前就拒绝，并提示用 `--executable` 指定 `.exe`。
+  - 恢复运行更严：保存的和当前的 `resume_contract` 有一边变了、新增或删除都要新开运行；没有约定的旧 `workspace-write` 记录，只有当前适配器仍以同样的权限设置提供这一档时才能恢复（旧版 pi、qwen 的记录因此不能再按无目录隔离的参数恢复）。
+  - 交互运行在取消中被关闭时记为 `cancelled`，`wait` 即使已收到报告也退出 1。
+  - JSON 摘要里的 CLI 报错和 `watch` 一样脱敏，原始诊断只留在私有运行记录。
+  - `record` 写文件失败时在 stderr 打出 `record I/O failure:` 加一行 JSON（操作、路径、错误号、锁的持有和等待时间），用来追查偶发的 `WinError 5`。
+  - 枚举模型的子进程也用过滤后的环境，不再带上 `STARLING_TOOL_TOKEN`。
+- 评审脚本 `app_server_review.py`：
+  - app-server 进程在评审结束前退出时，报“进程已退出”并给出退出码和日志位置，不再误报超时；`--json` 下所有失败（包括找不到启动器、参数错误）都在 stdout 输出 JSON。
+  - 有的发现带 `[P3]` 时，其他行里没被否定的 critical、blocking 等严重措辞仍判为阻断。
+  - `--sandbox read-only` 成为完整支持的路径：要求不审批，并且 app-server 确认了只读沙箱和这项审批策略才开始评审。默认仍是 `workspace-write`。
+- `rumo-project-profile`：凭据字段检查认得 `apiKey`、`accessToken`、`client-secret` 等写法，数字、对象、列表值也拦；解析器不会把它们打印出来。
+- 扩展脚本：`remote_memory_inspection.py` 在 Windows 上也按 LF 换行把脚本发给远程 `sh -s`；`daily_report.py` 去编号时不再吃掉版本号（`1.2.3 release` 保持原样）。
+- 安装器卸载时找不到基线辅助脚本：照常移除技能链接，最后一行写明哪些文件里的基线块要手动删除，并以非零退出。
+- `verify_skills.py`：默认技能链到扩展的检查覆盖尖括号链接和引用式链接；`openai.yaml` 的 interface 字段放错位置会报错。
+- 命令帮助：评审、Profile、study-guide 和派活脚本的 `--help` 都写明用途、每个选项的默认值和退出码；rumo-setup、rumo-project-profile、App Server 参考和 study-guide 正文不再抄写参数默认值，改为用 `--help` 查。
+- `rumo-review` 多模型评审：送给别的模型之前，先检查评审内容和任务书里有没有令牌、密钥、密码等凭据，有就换成占位符；凭据在评审必须读的文件里、拿不掉时，停下来问用户。
 - 安装器（`install.ps1`、`install.sh`）：
   - 链接技能不再需要 Python，也不再跑维护者用的全仓校验，只检查要装的技能目录和 `SKILL.md` 里的 `name`；未跟踪的草稿文件、私有词表配置不再挡住安装。
   - 写基线、配置 Profile 仓库等要用 Python 的步骤，动手前只选一次解释器并全程沿用：先用 `-Python` / `--python` 指定的路径，再按顺序找，跳过 Windows 商店的占位程序，要求 3.11 或更高；找不到时列出每个候选被拒的原因，不改任何东西。

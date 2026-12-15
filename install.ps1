@@ -524,6 +524,7 @@ $BaselineTargets = @(
 )
 $BaselineWork = @()
 $BaselineMissing = @()
+$BaselineLeftInPlace = @()
 foreach ($Target in $BaselineTargets) {
   if ($Baseline -or $RemoveBaseline -or ((Test-Path -LiteralPath $Target -PathType Leaf) -and
       (Select-String -LiteralPath $Target -Quiet -SimpleMatch -CaseSensitive -Pattern "<!-- rumo-engineering-skills:baseline:start -->", "<!-- rumo-engineering-skills:baseline:end -->"))) {
@@ -533,7 +534,12 @@ foreach ($Target in $BaselineTargets) {
   }
 }
 if ($Uninstall -and $BaselineWork.Count -and -not (Test-Path -LiteralPath $BaselineScript -PathType Leaf)) {
-  Write-Host "Baseline helper not found: $BaselineScript. Remove the baseline block by hand from $($BaselineWork -join ', ')."
+  if ($DryRun) {
+    Write-Host "Baseline helper not found: $BaselineScript. Remove the baseline block by hand from $($BaselineWork -join ', ')."
+  } else {
+    Write-Host "Baseline helper not found: $BaselineScript."
+  }
+  $BaselineLeftInPlace = $BaselineWork
   $BaselineWork = @()
 }
 if ($ProfilesRepoExplicit -or $BaselineWork.Count) { $PythonPath = Resolve-InstallerPython }
@@ -616,6 +622,10 @@ if ($DryRun) {
   exit 0
 }
 if ($Uninstall) {
+  if ($BaselineLeftInPlace.Count) {
+    Write-Host "The baseline block in $($BaselineLeftInPlace -join ', ') was left in place and must be removed by hand."
+    exit 1
+  }
   Write-Host "Rumo skills uninstalled."
   Write-Host "Kept: the repository at $Repo, ~/.rumo-engineering-skills/config.json, and any project profiles. Delete them by hand if you no longer need them."
   exit 0

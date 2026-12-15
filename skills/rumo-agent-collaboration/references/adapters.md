@@ -36,7 +36,7 @@ The adapter also sets `OPENCODE_CONFIG_PROJECT_DISABLE=1`, because a project's l
 
 A disabled adapter cannot start or resume a turn, including a run saved before it was disabled. A matching `refuse_if_exists` path uses the same refusal flow as `disabled_reason`. `list` reports `usable: false` and the reason; `show` prints its declaration with the same status. `check`, `start`, and `resume` refuse with exit 2 before invoking the CLI. Existing runs still support status, notes, and cancellation when process ownership is confirmed. Resume checks the saved declaration and the current selected adapter for a disable decision; other current settings never replace the saved snapshot. The existing user-over-bundled selection rule still applies.
 
-A resume contract mismatch refuses recovery without changing the saved run. When the current adapter declares `resume_contract`, the saved snapshot must carry the same value; a missing or different value requires a new run. Status remains available but omits the incompatible interactive recovery command. Adapters without this field keep their existing recovery behavior.
+A resume contract mismatch refuses recovery without changing the saved run. When either the current adapter or the saved snapshot declares `resume_contract`, both must carry the same value: a changed, added, or removed contract requires a new run. A saved `workspace-write` run with no contract on either side resumes only when the current usable adapter still offers `workspace-write` with the same permission settings. The refusal gives the command for a new run. Status remains available but omits the incompatible interactive recovery command.
 
 ## Not Included
 

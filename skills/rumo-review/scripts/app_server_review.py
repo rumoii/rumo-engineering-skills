@@ -14,6 +14,7 @@ import queue
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -32,14 +33,17 @@ CLAUSE_SPLIT_RE = re.compile(r"[.!?;。！？；，\n]+|,?\s+but\s+|但是?", re
 
 
 def has_blocking_finding(review_text: str) -> bool:
-    """Judge tagged findings by priority; without tags, flag any severity wording that is not negated."""
-    priorities = [int(match.group(1)) for match in FINDING_TAG_RE.finditer(review_text)]
-    if priorities:
-        return min(priorities) <= 2
-    for clause in CLAUSE_SPLIT_RE.split(review_text):
-        match = SEVERITY_RE.search(clause)
-        if match and not NEGATION_RE.search(clause[: match.start()]):
-            return True
+    """Judge tagged lines by priority and check other lines for unnegated severity."""
+    for line in review_text.splitlines():
+        priority = FINDING_TAG_RE.match(line)
+        if priority:
+            if int(priority.group(1)) <= 2:
+                return True
+            continue
+        for clause in CLAUSE_SPLIT_RE.split(line):
+            match = SEVERITY_RE.search(clause)
+            if match and not NEGATION_RE.search(clause[: match.start()]):
+                return True
     return False
 DEFAULT_OPT_OUT_NOTIFICATIONS = [
     "account/updated",
@@ -135,6 +139,12 @@ class ReviewWaitError(RuntimeError):
         self.diagnostics = diagnostics
 
 
+class AppServerExited(RuntimeError):
+    def __init__(self, exit_code: int) -> None:
+        super().__init__(f"app-server process exited with code {exit_code} before the review finished")
+        self.exit_code = exit_code
+
+
 class AppServerClient:
     def __init__(self, proc: subprocess.Popen[str], timeout: float, verbose: bool) -> None:
         self.proc = proc
@@ -162,6 +172,9 @@ class AppServerClient:
             except json.JSONDecodeError:
                 self.stderr_lines.append(f"non-json stdout: {line}")
                 continue
+            if not isinstance(message, dict):
+                self.stderr_lines.append(f"non-object JSON stdout: {line}")
+                continue
             if "id" in message:
                 try:
                     msg_id = int(message["id"])
@@ -186,11 +199,18 @@ class AppServerClient:
         message: dict[str, Any] = {"method": method, "id": msg_id}
         if params is not None:
             message["params"] = params
-        self._send(message)
         try:
-            reply = slot.get(timeout=self.timeout)
-        except queue.Empty as exc:
-            raise TimeoutError(f"timed out waiting for {method}") from exc
+            self._send(message)
+            deadline = time.monotonic() + self.timeout
+            while True:
+                remaining = max(0.0, deadline - time.monotonic())
+                try:
+                    reply = slot.get(timeout=min(0.1, remaining))
+                    break
+                except queue.Empty:
+                    self._check_process()
+                    if not time.monotonic() < deadline:
+                        raise TimeoutError(f"timed out waiting for {method}") from None
         finally:
             self.pending.pop(msg_id, None)
         if reply.error is not None:
@@ -208,8 +228,17 @@ class AppServerClient:
         if self.verbose:
             print(f"> {line}", file=sys.stderr)
         assert self.proc.stdin is not None
-        self.proc.stdin.write(line + "\n")
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write(line + "\n")
+            self.proc.stdin.flush()
+        except OSError:
+            self._check_process()
+            raise
+
+    def _check_process(self) -> None:
+        exit_code = self.proc.poll()
+        if exit_code is not None:
+            raise AppServerExited(exit_code)
 
 
 def build_target(args: argparse.Namespace) -> dict[str, Any]:
@@ -217,20 +246,20 @@ def build_target(args: argparse.Namespace) -> dict[str, Any]:
         return {"type": "uncommittedChanges"}
     if args.target == "baseBranch":
         if not args.branch:
-            raise SystemExit("--branch is required with --target baseBranch")
+            raise ValueError("--branch is required with --target baseBranch")
         return {"type": "baseBranch", "branch": args.branch}
     if args.target == "commit":
         if not args.sha:
-            raise SystemExit("--sha is required with --target commit")
+            raise ValueError("--sha is required with --target commit")
         target: dict[str, Any] = {"type": "commit", "sha": args.sha}
         if args.title:
             target["title"] = args.title
         return target
     if args.target == "custom":
         if not args.instructions:
-            raise SystemExit("--instructions is required with --target custom")
+            raise ValueError("--instructions is required with --target custom")
         return {"type": "custom", "instructions": args.instructions}
-    raise SystemExit(f"unsupported target: {args.target}")
+    raise ValueError(f"unsupported target: {args.target}")
 
 
 def extract_text_from_item(item: dict[str, Any]) -> str | None:
@@ -487,6 +516,9 @@ def wait_for_review(
                                 reported_final_review = True
                 break
     if not latest_review:
+        exit_code = client.proc.poll()
+        if exit_code is not None:
+            raise AppServerExited(exit_code)
         idle_for = time.monotonic() - last_activity_at
         if final_turn:
             reason = "turn completed without an exitedReviewMode review"
@@ -513,60 +545,74 @@ def wait_for_review(
     return latest_review, final_turn
 
 
+class ReviewArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        if "--json" in sys.argv[1:]:
+            raise argparse.ArgumentError(None, message)
+        super().error(message)
+
+
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run one Codex app-server review pass.")
-    parser.add_argument("--cwd", default=os.getcwd(), help="Repository working directory for the review thread.")
-    parser.add_argument("--target", choices=["uncommittedChanges", "baseBranch", "commit", "custom"], default="uncommittedChanges")
-    parser.add_argument("--branch", help="Base branch for --target baseBranch.")
-    parser.add_argument("--sha", help="Commit SHA for --target commit.")
-    parser.add_argument("--title", help="Optional commit title for --target commit.")
-    parser.add_argument("--instructions", help="Custom review instructions for --target custom.")
-    parser.add_argument("--delivery", choices=["inline", "detached"], default="inline")
-    parser.add_argument("--model", help="Optional model override for thread/start.")
-    parser.add_argument("--effort", help="Optional model_reasoning_effort override for thread/start.")
-    parser.add_argument("--executable", help="Path to the Codex launcher when it is not on PATH.")
+    parser = ReviewArgumentParser(
+        description="Run one Codex app-server review and print the final findings.",
+        epilog="Exit codes are 0 for a review with no blocking findings, 1 for a failed review, "
+        "and 2 for a blocking finding or invalid argument syntax.",
+    )
+    parser.add_argument("--cwd", default=os.getcwd(), help="Repository for the review thread (default: current directory).")
+    parser.add_argument(
+        "--target", choices=["uncommittedChanges", "baseBranch", "commit", "custom"], default="uncommittedChanges",
+        help="Change set or instructions to review (default: %(default)s).",
+    )
+    parser.add_argument("--branch", help="Base branch required for --target baseBranch (default: unset).")
+    parser.add_argument("--sha", help="Commit SHA required for --target commit (default: unset).")
+    parser.add_argument("--title", help="Commit title for --target commit (default: unset).")
+    parser.add_argument("--instructions", help="Instructions required for --target custom (default: unset).")
+    parser.add_argument("--delivery", choices=["inline", "detached"], default="inline", help="Review delivery mode (default: %(default)s).")
+    parser.add_argument("--model", help="Model override for thread/start (default: Codex configuration).")
+    parser.add_argument("--effort", help="Reasoning effort override for thread/start (default: Codex configuration).")
+    parser.add_argument("--executable", help="Codex launcher file path. A .py file uses this Python interpreter (default: codex on PATH).")
     parser.add_argument(
         "--sandbox",
         choices=["read-only", "workspace-write", "danger-full-access"],
         default="workspace-write",
-        help="Sandbox mode for the review thread. workspace-write is the default because review needs git diff access and some shells create temporary files.",
+        help="Sandbox mode (default: %(default)s). Read-only requires the server to confirm read-only access and no approvals.",
     )
-    parser.add_argument("--timeout", type=float, default=2700.0, help="Overall review wait timeout in seconds.")
+    parser.add_argument("--timeout", type=float, default=2700.0, help="Overall review wait timeout in seconds (default: %(default)s).")
     parser.add_argument(
         "--idle-timeout",
         type=float,
         default=600.0,
-        help="Abort when no app-server notifications or thread/read state changes arrive for this many seconds. Use 0 to disable.",
+        help="Seconds without review progress before aborting (default: %(default)s). Use 0 to disable.",
     )
     parser.add_argument(
         "--min-wait-before-idle",
         type=float,
         default=300.0,
-        help="Do not enforce --idle-timeout until at least this many seconds have elapsed.",
+        help="Elapsed seconds before enforcing --idle-timeout (default: %(default)s).",
     )
-    parser.add_argument("--poll-interval", type=float, default=30.0, help="Seconds between active thread/read polls.")
-    parser.add_argument("--rpc-timeout", type=float, default=60.0, help="Per-request timeout in seconds.")
-    parser.add_argument("--progress-interval", type=float, default=60.0, help="Progress heartbeat interval in seconds.")
-    parser.add_argument("--quiet-progress", action="store_true", help="Suppress progress heartbeat messages on stderr.")
+    parser.add_argument("--poll-interval", type=float, default=30.0, help="Seconds between thread/read polls (default: %(default)s).")
+    parser.add_argument("--rpc-timeout", type=float, default=60.0, help="Per-request timeout in seconds (default: %(default)s).")
+    parser.add_argument("--progress-interval", type=float, default=60.0, help="Progress heartbeat interval in seconds (default: %(default)s).")
+    parser.add_argument("--quiet-progress", action="store_true", help="Suppress review progress on stderr (default: show progress).")
     parser.add_argument(
         "--no-opt-out-noise",
         action="store_true",
-        help="Do not ask app-server to suppress unrelated status notifications.",
+        help="Receive unrelated app-server status notifications (default: request their suppression).",
     )
-    parser.add_argument("--show-intermediate", action="store_true", help="Print visible intermediate review messages to stderr.")
-    parser.add_argument("--intermediate-max-chars", type=int, default=4000, help="Maximum characters per intermediate text block.")
+    parser.add_argument("--show-intermediate", action="store_true", help="Print visible intermediate review messages to stderr (default: hidden).")
+    parser.add_argument("--intermediate-max-chars", type=int, default=4000, help="Characters per intermediate text block (default: %(default)s).")
     parser.add_argument(
         "--ephemeral",
         action="store_true",
-        help="Create an ephemeral review thread. This disables active thread/read recovery because ephemeral threads do not persist turns.",
+        help="Use an ephemeral thread without thread/read recovery (default: non-ephemeral thread).",
     )
     parser.add_argument(
         "--keep-review-thread",
         action="store_true",
-        help="Keep the temporary non-ephemeral review thread visible instead of archiving it at exit.",
+        help="Keep the non-ephemeral review thread visible (default: archive at exit).",
     )
-    parser.add_argument("--json", action="store_true", help="Print structured JSON instead of review text.")
-    parser.add_argument("--verbose", action="store_true", help="Print JSON-RPC traffic to stderr.")
+    parser.add_argument("--json", action="store_true", help="Print a JSON result or error on stdout (default: plain text).")
+    parser.add_argument("--verbose", action="store_true", help="Print JSON-RPC traffic to stderr (default: hidden).")
     return parser.parse_args()
 
 
@@ -580,24 +626,59 @@ def review_command(executable: str | None) -> list[str]:
     return [*launcher, "app-server", "--stdio"]
 
 
+def print_failure(
+    json_output: bool,
+    target: dict[str, Any] | None,
+    error: str,
+    message: str,
+    diagnostics: dict[str, Any] | None = None,
+) -> None:
+    if json_output:
+        print(json.dumps({
+            "target": target,
+            "hasBlockingFinding": None,
+            "review": "",
+            "error": error,
+            "diagnostics": {"reason": message, **(diagnostics or {})},
+        }, ensure_ascii=False, indent=2))
+    print(f"app_server_review.py: {message}", file=sys.stderr)
+
+
+def save_exit_log(client: AppServerClient, error: AppServerExited) -> str:
+    client.reader.join(timeout=1)
+    client.err_reader.join(timeout=1)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", prefix="rumo-review-", suffix=".log", delete=False,
+    ) as log:
+        print(error, file=log)
+        for line in client.stderr_lines[-20:]:
+            print(line, file=log)
+        return log.name
+
+
 def main() -> int:
-    args = parse_args()
-    cwd = str(Path(args.cwd).expanduser().resolve())
-    target = build_target(args)
+    json_output = "--json" in sys.argv[1:]
+    target: dict[str, Any] | None = None
     thread_id: str | None = None
-    proc = subprocess.Popen(
-        review_command(args.executable),
-        cwd=cwd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-    )
-    client = AppServerClient(proc, args.rpc_timeout, args.verbose)
+    proc: subprocess.Popen[str] | None = None
+    client: AppServerClient | None = None
     try:
+        args = parse_args()
+        json_output = args.json
+        cwd = str(Path(args.cwd).expanduser().resolve())
+        target = build_target(args)
+        proc = subprocess.Popen(
+            review_command(args.executable),
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        client = AppServerClient(proc, args.rpc_timeout, args.verbose)
         client.request(
             "initialize",
             {
@@ -627,6 +708,11 @@ def main() -> int:
         thread_id = thread.get("id")
         if not isinstance(thread_id, str) or not thread_id:
             raise RuntimeError(f"thread/start did not return a thread id: {thread_result!r}")
+        if args.sandbox == "read-only":
+            sandbox = thread_result.get("sandbox")
+            if (not isinstance(sandbox, dict) or sandbox.get("type") != "readOnly"
+                    or thread_result.get("approvalPolicy") != "never"):
+                raise RuntimeError("thread/start did not confirm a read-only sandbox with approvalPolicy=never")
         if not args.quiet_progress:
             print_progress(
                 f"started review thread={thread_id} target={json.dumps(target, ensure_ascii=False)} "
@@ -681,36 +767,35 @@ def main() -> int:
             print(review_text)
             print(f"\n[rumo-review] blocking finding detected: {'yes' if has_blocking else 'no'}", file=sys.stderr)
         return 2 if has_blocking else 0
+    except argparse.ArgumentError as exc:
+        print_failure(json_output, target, "invalidArguments", str(exc))
+        return 2
+    except AppServerExited as exc:
+        assert client is not None
+        log_path = None
+        try:
+            log_path = save_exit_log(client, exc)
+            message = f"{exc}. Log: {log_path}"
+        except OSError as log_error:
+            message = f"{exc}. Could not write the app-server log: {log_error}"
+        print_failure(json_output, target, "processExited", message, {"exitCode": exc.exit_code, "logPath": log_path})
+        return 1
     except ReviewWaitError as exc:
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "target": target,
-                        "hasBlockingFinding": None,
-                        "review": "",
-                        "error": "missingExitedReviewMode",
-                        "diagnostics": exc.diagnostics,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            )
-        print(f"app_server_review.py: {exc}", file=sys.stderr)
+        print_failure(json_output, target, "missingExitedReviewMode", str(exc), exc.diagnostics)
         latest_visible_text = exc.diagnostics.get("latestVisibleText")
         if isinstance(latest_visible_text, str) and latest_visible_text:
             print("latest visible text before failure:", file=sys.stderr)
             print(latest_visible_text, file=sys.stderr)
         return 1
-    except Exception as exc:
-        print(f"app_server_review.py: {exc}", file=sys.stderr)
-        if client.stderr_lines:
+    except (Exception, KeyboardInterrupt) as exc:
+        print_failure(json_output, target, "reviewFailed", str(exc) or type(exc).__name__)
+        if client is not None and client.stderr_lines:
             print("app-server stderr:", file=sys.stderr)
             for line in client.stderr_lines[-20:]:
                 print(line, file=sys.stderr)
         return 1
     finally:
-        if thread_id and not args.ephemeral and not args.keep_review_thread:
+        if client is not None and thread_id and not args.ephemeral and not args.keep_review_thread and client.proc.poll() is None:
             try:
                 client.request("thread/archive", {"threadId": thread_id})
                 if not args.quiet_progress:
@@ -718,16 +803,22 @@ def main() -> int:
             except Exception as exc:
                 if not args.quiet_progress:
                     print_progress(f"failed to archive temporary review thread={thread_id}: {exc}")
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except Exception:
-            pass
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print_progress(f"failed to stop app-server process: {exc}")
 
 
 if __name__ == "__main__":

@@ -42,6 +42,23 @@ class BuildExamplesTest(unittest.TestCase):
         self.assertIn(reason, result.stderr)
         self.assertFalse(self.out.exists())
 
+    def test_help_explains_options_defaults_and_exit_codes(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"], cwd=self.root,
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+            env={**os.environ, "BUILD_EXAMPLES_TIMEOUT": "invalid-for-builds"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        help_text = " ".join(result.stdout.split())
+        for phrase in (
+            "UTF-8 HTML template", "--out OUT Path for the built HTML guide (required)",
+            "--root ROOT Directory containing the example files (default: template directory)",
+            "BUILD_EXAMPLES_TIMEOUT", "default: 60 seconds", "Exit codes are 0", "1 for", "2 for",
+        ):
+            self.assertIn(phrase, help_text)
+        self.assertFalse(self.out.exists())
+
     def test_code_and_snippet_are_escaped(self) -> None:
         self.source("example.py", '# <source> & "quoted"\n')
         self.source("fragment.sql", 'SELECT "<tag>&";\n')

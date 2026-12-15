@@ -174,6 +174,16 @@ class VerifySkillsTest(unittest.TestCase):
         )
         self.assert_error_contains("default_prompt must mention $rumo-example")
 
+    def test_rejects_interface_fields_under_other_mappings(self) -> None:
+        path = self.repo_root / "skills" / "rumo-example" / "agents" / "openai.yaml"
+        original = path.read_text(encoding="utf-8")
+        for key in ("display_name", "short_description", "default_prompt"):
+            with self.subTest(field=key):
+                field = next(line for line in original.splitlines() if line.startswith(f"  {key}:"))
+                misplaced = original.replace(field + "\n", "") + f"policy:\n{field}\n"
+                path.write_text(misplaced, encoding="utf-8")
+                self.assert_error_contains(f"{key} must be a direct field of the interface mapping")
+
     def test_rejects_skill_without_final_newline(self) -> None:
         skill_path = self.repo_root / "skills" / "rumo-example" / "SKILL.md"
         skill_path.write_text(
@@ -446,6 +456,32 @@ class VerifySkillsTest(unittest.TestCase):
         self.add_extra()
         self.append_to_skill("See [optional](../../extras/rumo-optional/SKILL.md).\n")
         self.assert_error_contains("must not link to optional extras")
+
+    def test_rejects_default_skill_angle_bracket_link_to_extra(self) -> None:
+        extra = self.add_extra()
+        (extra / "guide with spaces.md").write_text("# Example\n", encoding="utf-8")
+        self.append_to_skill('See [optional](<../../extras/rumo-optional/guide with spaces.md#example> "Guide").\n')
+        self.assert_error_contains("must not link to optional extras: ../../extras/rumo-optional/guide with spaces.md")
+
+    def test_rejects_default_skill_reference_link_to_extra(self) -> None:
+        self.add_extra()
+        self.append_to_skill('See [optional][Guide Ref].\n\n[guide ref]: ../../extras/rumo-optional/SKILL.md "Guide"\n')
+        self.assert_error_contains("must not link to optional extras: ../../extras/rumo-optional/SKILL.md")
+
+    def test_accepts_angle_bracket_and_reference_links_to_default_files(self) -> None:
+        self.append_to_skill('See [angle](<reference.md>) and [reference][ref].\n\n[ref]: <reference.md#section>\n')
+        self.assertEqual(validate_repository(self.repo_root), [])
+
+    def test_does_not_treat_markdown_code_examples_as_links(self) -> None:
+        self.append_to_skill(
+            'Use `[title](<relative path>)` in the template.\n\n'
+            '```markdown\n'
+            '[title](<relative path>)\n'
+            '[caption][example]\n\n[example]: missing-example.md\n'
+            '```\n\n'
+            'See [`the reference`](reference.md).\n'
+        )
+        self.assertEqual(validate_repository(self.repo_root), [])
 
     def test_rejects_license_file_inside_skill(self) -> None:
         (self.repo_root / "skills" / "rumo-example" / "LICENSE.vendor").write_text(

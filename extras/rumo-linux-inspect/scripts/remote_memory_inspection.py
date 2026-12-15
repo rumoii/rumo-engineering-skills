@@ -162,9 +162,9 @@ def main() -> int:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     output = output_path(args.output_dir, args.host, stamp)
     output.mkdir(parents=True, exist_ok=False)
-    completed = subprocess.run(command, input=script, text=True, capture_output=True, timeout=args.timeout, check=False)
-    (output / "remote-output.txt").write_text(completed.stdout, encoding="utf-8", errors="replace")
-    (output / "remote-stderr.txt").write_text(completed.stderr, encoding="utf-8", errors="replace")
+    completed = subprocess.run(command, input=script.encode("utf-8"), capture_output=True, timeout=args.timeout, check=False)
+    (output / "remote-output.txt").write_text(completed.stdout.decode("utf-8", errors="replace"), encoding="utf-8", newline="")
+    (output / "remote-stderr.txt").write_text(completed.stderr.decode("utf-8", errors="replace"), encoding="utf-8", newline="")
     (output / "manifest.json").write_text(json.dumps({"host": args.host, "user": args.user, "returncode": completed.returncode, "writes_remote": False}, indent=2) + "\n", encoding="utf-8")
     print(output)
     return completed.returncode

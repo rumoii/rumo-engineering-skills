@@ -13,12 +13,22 @@ from pathlib import Path
 
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-MARKDOWN_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
-README_SKILL_RE = re.compile(r"^[-|]\s*`(rumo-[a-z0-9-]+)`(?:\s*\||:)", re.MULTILINE)
-OPENAI_STRING_RE = re.compile(
-    r'^  (display_name|short_description|default_prompt):\s*("(?:[^"\\]|\\.)*")\s*$',
-    re.MULTILINE,
+MARKDOWN_DESTINATION = r"(<[^<>\n]+>|[^\s<>()]+(?:\([^()\n]*\)[^\s<>()]*)*)"
+MARKDOWN_LINK_RE = re.compile(
+    r"\[[^\]\n]+\]\(\s*" + MARKDOWN_DESTINATION
+    + r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""",
 )
+MARKDOWN_REFERENCE_RE = re.compile(r"\[([^\]\n]+)\]\[([^\]\n]*)\]")
+MARKDOWN_REFERENCE_DEFINITION_RE = re.compile(
+    r"^ {0,3}\[([^\]\n]+)\]:[ \t]*" + MARKDOWN_DESTINATION + r"(?=\s|$)", re.MULTILINE,
+)
+MARKDOWN_FENCED_CODE_RE = re.compile(
+    r"^ {0,3}((`|~)\2{2,})[^\n]*\n.*?(?:^ {0,3}\1\2*[ \t]*$|\Z)", re.MULTILINE | re.DOTALL,
+)
+MARKDOWN_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+README_SKILL_RE = re.compile(r"^[-|]\s*`(rumo-[a-z0-9-]+)`(?:\s*\||:)", re.MULTILINE)
+OPENAI_INTERFACE_FIELD_RE = re.compile(r"^([ \t]*)(display_name|short_description|default_prompt):[ \t]*(.*)$")
+OPENAI_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
 OPENAI_MANUAL_ONLY_RE = re.compile(
     r"^policy:\n(?:  .*\n)*?  allow_implicit_invocation:\s*false\s*$", re.MULTILINE
 )
@@ -181,7 +191,20 @@ def validate_openai_metadata(
         errors.append(f"{path}: expected an interface mapping")
 
     values: dict[str, str] = {}
-    for key, encoded_value in OPENAI_STRING_RE.findall(text):
+    mapping = ""
+    for line in text.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):
+            mapping = line.partition(":")[0]
+        field = OPENAI_INTERFACE_FIELD_RE.match(line)
+        if not field:
+            continue
+        indent, key, encoded_value = field.groups()
+        if mapping != "interface" or indent != "  ":
+            errors.append(f"{path}: {key} must be a direct field of the interface mapping")
+            continue
+        encoded_value = encoded_value.rstrip()
+        if not OPENAI_STRING_RE.fullmatch(encoded_value):
+            continue
         try:
             values[key] = json.loads(encoded_value)
         except json.JSONDecodeError as exc:
@@ -207,6 +230,20 @@ def validate_openai_metadata(
         errors.append(f"{path}: default_prompt must mention ${skill_name}")
 
 
+def markdown_link_targets(text: str) -> list[str]:
+    text = MARKDOWN_FENCED_CODE_RE.sub("\n", text)
+    text = MARKDOWN_CODE_SPAN_RE.sub(lambda match: " " * len(match[0]), text)
+    targets = MARKDOWN_LINK_RE.findall(text)
+    definitions: dict[str, str] = {}
+    for label, target in MARKDOWN_REFERENCE_DEFINITION_RE.findall(text):
+        definitions.setdefault(" ".join(label.casefold().split()), target)
+    for link_text, label in MARKDOWN_REFERENCE_RE.findall(text):
+        target = definitions.get(" ".join((label or link_text).casefold().split()))
+        if target is not None:
+            targets.append(target)
+    return targets
+
+
 def validate_markdown_links(repo_root: Path, markdown_files: list[Path], errors: list[str]) -> None:
     """Check relative links in repository Markdown files."""
     for path in markdown_files:
@@ -214,11 +251,13 @@ def validate_markdown_links(repo_root: Path, markdown_files: list[Path], errors:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             continue
-        for target in MARKDOWN_LINK_RE.findall(text):
+        for target in markdown_link_targets(text):
+            if target.startswith("<") and target.endswith(">"):
+                target = target[1:-1]
             target = target.strip().split("#", 1)[0]
             if not target or re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
                 continue
-            if target.startswith("/") or "<" in target or ">" in target:
+            if target.startswith("/"):
                 continue
             resolved = (path.parent / target).resolve()
             try:

@@ -22,6 +22,24 @@ VALIDATOR = RESOLVER.with_name("verify_profile.py")
 PROFILE_CONFIG = RESOLVER.with_name("profile_config.py")
 
 
+class ProjectProfileHelpTests(unittest.TestCase):
+    def test_documented_commands_explain_options_and_exit_codes(self) -> None:
+        cases = {
+            INITIALIZER: ("required", "default: ~/.rumo-skill-profiles"),
+            VALIDATOR: ("required", "profiles/"),
+            RESOLVER: ("default: current directory", "RUMO_PROJECT_PROFILE", "all available sections"),
+        }
+        for script, phrases in cases.items():
+            with self.subTest(script=script.name):
+                result = subprocess.run(
+                    [sys.executable, str(script), "--help"], capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                help_text = " ".join(result.stdout.split())
+                for phrase in (*phrases, "Exit codes"):
+                    self.assertIn(phrase, help_text)
+
+
 class ProjectProfileResolverTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -95,12 +113,40 @@ class ProjectProfileResolverTests(unittest.TestCase):
                     self.assertIn("api_token", result.stderr)
                     self.assertNotIn(marker, result.stdout + result.stderr)
 
+    def test_validator_and_resolver_reject_secret_fields_without_echoing_values(self) -> None:
+        profile = self.add_profile("example", "unrelated")
+        for section in ("frontend", "backend", "data"):
+            (profile / f"{section}.json").write_text("{}", encoding="utf-8")
+        runtime = profile / "runtime.json"
+        marker = "synthetic-sensitive-value"
+        number = 59321756
+        cases = {
+            "apiKey": marker, "accessToken": number, "clientSecret": {"value": marker},
+            "privateKey": [{"value": marker}], "API_KEY": [marker], "access-token": {"value": number},
+            "client_secret": number, "private-key": marker, "serviceAPIKey": marker,
+            "client.secret": [], "privatekey": marker,
+        }
+        for key, value in cases.items():
+            runtime.write_text(json.dumps({"services": [{key: value}]}), encoding="utf-8")
+            validation = subprocess.run(
+                [sys.executable, str(VALIDATOR), "--profiles-root", str(self.root)],
+                capture_output=True, text=True, check=False,
+            )
+            resolution = self.run_resolver("--profile", profile.name, "--section", "runtime")
+            for result, exit_code in ((validation, 1), (resolution, 2)):
+                with self.subTest(key=key, command=Path(result.args[1]).name):
+                    self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(f"possible plaintext secret in field {key!r}", result.stderr)
+                    for sensitive_value in (marker, str(number)):
+                        self.assertNotIn(sensitive_value, result.stderr)
+
     def test_selected_section_resolves_with_unrelated_plaintext_fields(self) -> None:
         project = self.root / "matched-repository"
         project.mkdir()
         self.write_project("other", {"match": {"repository_names": ["other"]}, "token": "unused"})
         profile = self.add_profile("matched", project.name)
-        runtime = {"api_token_env": "EXAMPLE_TOKEN"}
+        runtime = {"api_token_env": "EXAMPLE_TOKEN", "clientSecretFile": "credentials.md", "apiKeyEnv": "EXAMPLE_KEY"}
         (profile / "runtime.json").write_text(json.dumps(runtime), encoding="utf-8")
         (profile / "data.json").write_text(json.dumps({"token": "unused"}), encoding="utf-8")
 

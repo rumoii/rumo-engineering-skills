@@ -42,6 +42,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -141,6 +143,21 @@ def lane_problems(lane: object, runs_dir: str | None = None) -> list[str]:
     return problems
 
 
+def assess_lanes(role: str, lanes: list[object], runs_dir: str | None) -> Iterator[tuple[object, list[str]]]:
+    """Validate entries before testing routing labels among the usable candidates."""
+    checked = [(lane, lane_problems(lane, runs_dir)) for lane in lanes]
+    uses = Counter(lane.get("use") for lane, problems in checked if not problems)
+    several = uses.total() > 1
+    for lane, problems in checked:
+        if not problems:
+            use = lane.get("use")
+            if role not in USE_ROLES and use:
+                problems.append(f"{role} lanes take no use label. Only {', '.join(USE_ROLES)} lanes do.")
+            elif role in USE_ROLES and several and (not use or uses[use] > 1):
+                problems.append(f"several {role} lanes each need a distinct use label")
+        yield lane, problems
+
+
 def validate(config: object, runs_dir: str | None = None, roles_to_check: tuple[str, ...] | None = None) -> list[str]:
     """Check the file's shape, and the lanes of roles_to_check (every role when None)."""
     if not isinstance(config, dict):
@@ -165,12 +182,7 @@ def validate(config: object, runs_dir: str | None = None, roles_to_check: tuple[
             continue
         if roles_to_check is not None and role not in roles_to_check:
             continue
-        uses = [lane.get("use") for lane in lanes if isinstance(lane, dict) and isinstance(lane.get("use"), (str, type(None)))]
-        if role not in USE_ROLES and any(uses):
-            problems.append(f"{role} lanes take no use label; only {', '.join(USE_ROLES)} lanes do")
-        if role in USE_ROLES and len(lanes) > 1 and (not all(uses) or len(set(uses)) != len(uses)):
-            problems.append(f"several {role} lanes each need a distinct use label")
-        problems += [f"{role}: {p}" for lane in lanes for p in lane_problems(lane, runs_dir)]
+        problems += [f"{role}: {problem}" for _, lane_errors in assess_lanes(role, lanes, runs_dir) for problem in lane_errors]
     return problems
 
 
@@ -238,7 +250,7 @@ def list_models(adapter: dict, exe: list[str] | None) -> dict:
         return {"source": "adapter", "models": [{"id": m} for m in spec["static"]], **note}
     if exe is None:
         raise Refused(f"{adapter['executable']} is not installed or not on PATH")
-    out = subprocess.run([*exe, *spec["args"]], capture_output=True, timeout=120)
+    out = subprocess.run([*exe, *spec["args"]], capture_output=True, timeout=120, env=agent_run.cli_environment())
     if out.returncode:
         raise Refused(f"listing models failed with exit {out.returncode}: {out.stderr.decode('utf-8', 'replace').strip()[-500:]}")
     text = out.stdout.decode("utf-8", errors="replace")
@@ -315,13 +327,19 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def cmd_lanes(args: argparse.Namespace) -> int:
-    config = load(args.runs_dir)
-    lanes = config.get("roles", {}).get(args.role) or []
-    if not lanes:
-        raise NotConfigured(f"role {args.role!r} has no lanes; run the rumo-setup skill to choose them")
-    print(json.dumps({"role": args.role, "auto_panel": config.get("auto_panel", "ask"),
-                      "lanes": [{**lane, "label": lane_label(lane)} for lane in lanes]}, ensure_ascii=False, indent=2))
-    return 0
+    config = load(args.runs_dir, roles_to_check=())
+    usable, skipped = [], []
+    for index, (lane, problems) in enumerate(
+        assess_lanes(args.role, config.get("roles", {}).get(args.role, []), args.runs_dir), start=1,
+    ):
+        if problems:
+            label = lane_label(lane) if not lane_shape_problems(lane) else None
+            skipped.append({"index": index, "label": label, "problems": problems})
+        else:
+            usable.append({**lane, "label": lane_label(lane)})
+    print(json.dumps({"role": args.role, "available": bool(usable), "auto_panel": config.get("auto_panel", "ask"),
+                      "lanes": usable, "skipped": skipped}, ensure_ascii=False, indent=2))
+    return 0 if usable else NOT_CONFIGURED
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -397,31 +415,46 @@ def cmd_set_auto_panel(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--runs-dir", help="agent_run.py runs directory, where user adapters and probe runs live.")
+    parser.add_argument("--runs-dir", help="Where user adapters and probe runs live "
+                                           "(default RUMO_AGENT_RUNS_DIR or ~/.rumo-agent-runs).")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("show", help="Print the configuration and its path.")
+    def command(name: str, description: str, exit_codes: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, help=description, description=description, epilog=f"Exit codes {exit_codes}.")
 
-    p = sub.add_parser("lanes", help="Print one role's lanes and the auto_panel setting.")
-    p.add_argument("role", choices=ROLES)
+    writes = "0 saved, 2 invalid options or configuration or a write failed"
+    launcher = "Repeat cli=path or cli:model=path. An exact model selector takes priority."
+    command("show", "Print the validated configuration and its path as JSON.",
+            "0 printed, 2 invalid or unreadable configuration, 3 missing configuration")
 
-    p = sub.add_parser("models", help="List the models a CLI offers, with per-model efforts when the CLI reports them.")
-    p.add_argument("cli")
-    p.add_argument("--executable", help="Path to the CLI when it is not on PATH.")
+    p = command("lanes", "Print one role's usable lanes, skipped reasons, and auto_panel as JSON, without launching a CLI.",
+                "0 has usable lanes, 2 invalid arguments or file structure, 3 no usable lanes or missing configuration")
+    p.add_argument("role", choices=ROLES, help="Role to read. A readable configuration always supplies auto_panel "
+                                               "(default ask).")
 
-    p = sub.add_parser("check", help="Check configured lanes, or candidate --lane values before writing them.")
-    p.add_argument("--lane", action="append", help="Check this lane instead of the configuration; repeatable.")
-    p.add_argument("--executable", action="append", help="cli=path for all lanes of a CLI, or cli:model=path for an exact model (takes priority); repeatable.")
-    p.add_argument("--probe", action="store_true", help="Also run one tiny read-only turn per lane; spends a little quota.")
-    p.add_argument("--timeout", type=float, default=300)
+    p = command("models", "List the models a CLI offers as JSON, with per-model efforts when available.",
+                "0 listing returned, 2 adapter or listing refused or failed")
+    p.add_argument("cli", help="Adapter name from agent_run.py list.")
+    p.add_argument("--executable", help="Override the launcher path (default adapter lookup on PATH).")
 
-    p = sub.add_parser("set-role", help="Replace one role's lanes; other roles and settings are kept.")
-    p.add_argument("role", choices=ROLES)
-    p.add_argument("--lane", action="append", required=True, help="[use=]cli[:model][@effort]; repeatable, in order.")
-    p.add_argument("--executable", action="append", help="cli=path for all lanes of a CLI, or cli:model=path for an exact model (takes priority); repeatable.")
+    p = command("check", "Check configured lanes or candidate lanes and report the results as JSON.",
+                "0 all lanes passed, 2 invalid input or a lane failed, 3 no configured lanes")
+    p.add_argument("--lane", action="append", help="Check [use=]cli[:model][@effort]. Repeat for multiple lanes. "
+                                                 "The default checks the saved lanes.")
+    p.add_argument("--executable", action="append", help=f"{launcher} By default use the stored path or PATH.")
+    p.add_argument("--probe", action="store_true", help="Run a small read-only turn per distinct lane. "
+                                                      "Uses quota and is off by default.")
+    p.add_argument("--timeout", type=float, default=300, help="Probe timeout (default %(default)s seconds per probe).")
 
-    p = sub.add_parser("set-auto-panel", help="Set what the agent may do when it judges a multi-model panel worth it.")
-    p.add_argument("value", choices=AUTO_PANEL)
+    p = command("set-role", "Replace one role's lanes in the configuration.", writes)
+    p.add_argument("role", choices=ROLES, help="Role to update.")
+    p.add_argument("--lane", action="append", required=True, help="Lane written as [use=]cli[:model][@effort]. "
+                                                                "Required. Repeat in routing order.")
+    p.add_argument("--executable", action="append", help=f"{launcher} By default store no launcher override.")
+
+    p = command("set-auto-panel", "Set the policy for agent-proposed multi-model reviews.", writes)
+    p.add_argument("value", choices=AUTO_PANEL, help="Use ask to require agreement (default when unset), "
+                                                   "allow to permit the panel, or off to skip proposals.")
 
     args = parser.parse_args(argv)
     # Callers parse the JSON as UTF-8; on Windows a piped stdout would otherwise use the ANSI code page.

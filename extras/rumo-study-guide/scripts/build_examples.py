@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Embed UTF-8 source files and actual stdout in an HTML template.
-
-Usage: python build_examples.py template.html --out guide.html [--root examples]
-BUILD_EXAMPLES_TIMEOUT overrides the per-example timeout (default: 60 seconds).
-Only OUT placeholders execute files; CODE and SNIPPET only display source.
-"""
+"""Embed UTF-8 source and captured example output in an HTML guide."""
 
 from __future__ import annotations
 
@@ -20,6 +15,7 @@ from pathlib import Path, PureWindowsPath
 
 
 PLACEHOLDER = re.compile(r"<!--(?:(CODE|SNIPPET|OUT):(.+?)|BUILT_AT)-->")
+DEFAULT_EXAMPLE_TIMEOUT = 60
 LANGUAGES = {".py": "Python", ".js": "JavaScript", ".mjs": "JavaScript",
              ".java": "Java", ".ts": "TypeScript", ".sql": "SQL", ".json": "JSON",
              ".html": "HTML", ".css": "CSS", ".sh": "Shell", ".ps1": "PowerShell"}
@@ -93,13 +89,18 @@ def build(template: str, root: Path, timeout: float) -> tuple[str, dict[str, int
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("template", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--root", type=Path)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="OUT runs examples and embeds their stdout. CODE and SNIPPET display source. "
+        f"Set BUILD_EXAMPLES_TIMEOUT to a per-example timeout (default: {DEFAULT_EXAMPLE_TIMEOUT} seconds). "
+        "Exit codes are 0 for a successful build or help, 1 for a failed build, and 2 for invalid arguments.",
+    )
+    parser.add_argument("template", type=Path, help="UTF-8 HTML template containing example placeholders (required).")
+    parser.add_argument("--out", type=Path, required=True, help="Path for the built HTML guide (required).")
+    parser.add_argument("--root", type=Path, help="Directory containing the example files (default: template directory).")
     args = parser.parse_args()
     try:
-        timeout = float(os.environ.get("BUILD_EXAMPLES_TIMEOUT", "60"))
+        timeout = float(os.environ.get("BUILD_EXAMPLES_TIMEOUT", str(DEFAULT_EXAMPLE_TIMEOUT)))
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("BUILD_EXAMPLES_TIMEOUT must be a positive finite number")
         root = (args.root if args.root is not None else args.template.resolve().parent).resolve()

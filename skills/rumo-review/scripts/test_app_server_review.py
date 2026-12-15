@@ -163,6 +163,9 @@ class BlockingVerdictTest(unittest.TestCase):
             "- [P1] Refund can exceed paid total — src/refund.py:42-48\n  The limit check runs after the insert.": True,
             "Review comment:\n\n- [P3] Rename the helper for clarity — src/util.py:10": False,
             "No blocking findings.\n- [P3] Consider a clearer name — a.py:3": False,
+            "- [P3] Rename the blocking helper — a.py:3": False,
+            "critical bug remains\n- [P3] Consider a clearer name — a.py:3": True,
+            "- [P3] Consider a clearer name — a.py:3\nA critical bug remains.": True,
             "1. **P2** Race between cancel and completion — worker.py:88": True,
             "Found a critical bug in the auth check.": True,
             "No P1 issues, but a critical race remains in the scheduler.": True,
@@ -208,11 +211,15 @@ class LaneLaunchTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["review"], review)
         self.assertIn("Check 🧭 headings.", result.stderr)
 
-    def invoke(self, extra: list[str]):
+    def invoke(self, extra: list[str], *, thread_policy: dict | None = None):
         proc = Mock()
         client = Mock()
         client.stderr_lines = []
-        client.request.side_effect = lambda method, params=None: {"thread": {"id": "thread-1"}} if method == "thread/start" else {"turn": {"id": "turn-1"}} if method == "review/start" else {}
+        replies = {
+            "thread/start": {"thread": {"id": "thread-1"}, **(thread_policy or {})},
+            "review/start": {"turn": {"id": "turn-1"}},
+        }
+        client.request.side_effect = lambda method, params=None: replies.get(method, {})
         with patch.object(sys, "argv", ["app_server_review.py", "--quiet-progress", *extra]), \
                 patch.object(app_server_review.subprocess, "Popen", return_value=proc) as popen, \
                 patch.object(app_server_review, "AppServerClient", return_value=client), \
@@ -245,13 +252,126 @@ class LaneLaunchTest(unittest.TestCase):
         start = next(call.args[1] for call in client.request.call_args_list if call.args[0] == "thread/start")
         self.assertNotIn("config", start)
 
-    def test_missing_launcher_fails_before_starting_a_process(self) -> None:
+    def test_read_only_requests_the_same_policy_with_a_different_sandbox(self) -> None:
+        default_code, _, default_client = self.invoke([])
+        code, _, client = self.invoke(
+            ["--sandbox", "read-only"],
+            thread_policy={"sandbox": {"type": "readOnly"}, "approvalPolicy": "never"},
+        )
+        default = next(call.args[1] for call in default_client.request.call_args_list if call.args[0] == "thread/start")
+        start = next(call.args[1] for call in client.request.call_args_list if call.args[0] == "thread/start")
+        self.assertEqual((default_code, code), (0, 0))
+        self.assertEqual(default["sandbox"], "workspace-write")
+        self.assertEqual(start, {**default, "sandbox": "read-only", "approvalPolicy": "never"})
+        self.assertEqual(default["approvalPolicy"], "never")
+        self.assertIn("review/start", [call.args[0] for call in client.request.call_args_list])
+
+    def test_read_only_refuses_to_review_without_confirmed_policy(self) -> None:
+        for thread_policy in (
+            {"sandbox": {"type": "workspaceWrite"}, "approvalPolicy": "never"},
+            {"sandbox": {"type": "readOnly"}, "approvalPolicy": "on-request"},
+            {},
+        ):
+            with self.subTest(thread_policy=thread_policy), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                code, _, client = self.invoke(["--sandbox", "read-only"], thread_policy=thread_policy)
+                self.assertEqual(code, 1)
+                self.assertIn("read-only sandbox with approvalPolicy=never", stderr.getvalue())
+                self.assertNotIn("review/start", [call.args[0] for call in client.request.call_args_list])
+
+
+class OfflineReviewCliTest(unittest.TestCase):
+    def run_cli(self, directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "TMPDIR": str(directory), "TEMP": str(directory), "TMP": str(directory)}
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), *args], cwd=directory, env=env,
+            capture_output=True, encoding="utf-8", timeout=10,
+        )
+
+    def run_fake_server(self, directory: Path, *, exit_on: str | None) -> subprocess.CompletedProcess[str]:
+        launcher = directory / "fake_server.py"
+        launcher.write_text(
+            "import json, sys\n"
+            f"exit_on = {exit_on!r}\n"
+            "replies = {\n"
+            "    'thread/start': {'thread': {'id': 'thread-1'}},\n"
+            "    'review/start': {'turn': {'id': 'review-turn'}},\n"
+            "}\n"
+            "for line in sys.stdin:\n"
+            "    request = json.loads(line)\n"
+            "    if request['method'] == exit_on:\n"
+            "        print('synthetic launcher log', file=sys.stderr, flush=True)\n"
+            "        sys.exit(17)\n"
+            "    if 'id' in request:\n"
+            "        reply = replies.get(request['method'], {})\n"
+            "        print(json.dumps({'id': request['id'], 'result': reply}), flush=True)\n",
+            encoding="utf-8",
+        )
+        return self.run_cli(
+            directory, "--executable", str(launcher), "--quiet-progress", "--json",
+            "--rpc-timeout", "1", "--timeout", "0.3", "--idle-timeout", "0",
+        )
+
+    def test_early_exit_reports_exit_code_and_log(self) -> None:
+        for method in ("initialize", "thread/read"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
+                result = self.run_fake_server(Path(directory), exit_on=method)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["error"], "processExited", result.stderr)
+                self.assertEqual(payload["diagnostics"]["exitCode"], 17)
+                log = Path(payload["diagnostics"]["logPath"])
+                self.assertIn("synthetic launcher log", log.read_text(encoding="utf-8"))
+                self.assertIn(str(log), result.stderr)
+                self.assertIn("process exited", result.stderr)
+                self.assertNotIn("timed out", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_live_process_without_a_result_reports_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(sys, "argv", ["app_server_review.py", "--executable", str(Path(directory) / "missing.exe")]), \
-                    patch.object(app_server_review.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex((ValueError, FileNotFoundError), "executable"):
-                    app_server_review.main()
-            popen.assert_not_called()
+            result = self.run_fake_server(Path(directory), exit_on=None)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["error"], "missingExitedReviewMode")
+        self.assertIn("timed out waiting for an exitedReviewMode review", result.stderr)
+        self.assertNotIn("process exited", result.stderr)
+
+    def test_missing_launcher_returns_json_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            launcher = Path(directory) / "missing.exe"
+            result = self.run_cli(Path(directory), "--json", "--executable", str(launcher))
+        self.assertEqual(result.returncode, 1)
+        self.assertIsNone(json.loads(result.stdout)["hasBlockingFinding"])
+        self.assertIn(f"executable not found: {launcher}", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_malformed_protocol_output_does_not_emit_a_reader_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            launcher = Path(directory) / "fake_server.py"
+            launcher.write_text(
+                "import sys\nsys.stdin.readline()\nprint('null', flush=True)\nsys.exit(17)\n",
+                encoding="utf-8",
+            )
+            result = self.run_cli(Path(directory), "--json", "--executable", str(launcher), "--rpc-timeout", "1")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["error"], "processExited")
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_invalid_cli_input_returns_json(self) -> None:
+        for arguments, message in ((["--target", "baseBranch"], "--branch is required"),
+                                   (["--unexpected"], "unrecognized arguments")):
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as directory:
+                result = self.run_cli(Path(directory), "--json", *arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(json.loads(result.stdout)["hasBlockingFinding"])
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_help_explains_defaults_and_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_cli(Path(directory), "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        help_text = " ".join(result.stdout.split())
+        for phrase in ("default: uncommittedChanges", "default: inline", "default: workspace-write", "Exit codes"):
+            self.assertIn(phrase, help_text)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,23 @@ import test from 'node:test';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const checker = join(here, 'check_render.mjs');
+
+test('help describes the options and exit codes without Playwright', () => {
+  const run = spawnSync(process.execPath, [checker, '--help'], {
+    encoding: 'utf8', timeout: 10_000,
+    env: { ...process.env, PLAYWRIGHT_MODULE: 'invalid-relative-module' },
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  assert.equal(run.stderr, '');
+  const help = run.stdout.replace(/\s+/g, ' ');
+  assert.match(help, /<guide\.html>.+Path to a local HTML guide \(required\)/);
+  assert.match(help, /--out <dir> Save screenshots to this directory \(default: no screenshots\)/);
+  assert.match(help, /--help Show this help and exit/);
+  assert.match(help, /PLAYWRIGHT_MODULE.+default: Node module resolution/);
+  assert.match(help, /Exit codes .+0 .+1 .+2 /);
+});
+
 let unavailable;
 let browser;
 let chromium;

@@ -142,6 +142,9 @@ FAKE = textwrap.dedent(
         print("not json {", flush=True); sys.exit(0)
     if mode == "fail":
         sys.stderr.write("auth failed\n"); sys.exit(4)
+    if mode == "codex-error":
+        emit({"type": "turn.failed", "error": {"message": "upstream error with fixture-private-value"}})
+        sys.exit(1)
     if mode in ("grok-model-error", "grok-approval-error", "grok-execution-error"):
         error = {
             "grok-model-error": "Couldn't set model 'grok-4.7': unknown model id",
@@ -522,7 +525,8 @@ class RunTest(Harness):
         for child, (out, err) in zip(children, results):
             self.assertEqual(child.returncode, 0, err.decode("utf-8", "replace"))
             self.assertIn("outcomes", json.loads(out))
-        self.assertEqual({n["note"] for n in self.meta(self.only_run())["outcomes"]}, {str(n) for n in range(8)})
+        outcomes = self.meta(self.only_run())["outcomes"]
+        self.assertCountEqual([row["note"] for row in outcomes], [str(n) for n in range(8)])
 
     def test_resume_validates_the_saved_adapter_without_replacing_it(self) -> None:
         info = json.loads(self.start().stdout)
@@ -770,6 +774,151 @@ class RunTest(Harness):
         self.assertTrue(self.only_run().is_dir())
 
 
+class RecordDiagnosticsTest(Harness):
+    def record(self, run_dir: Path, code: int) -> dict:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            result = agent_run.main(["record", run_dir.name, "--runs-dir", str(self.runs),
+                                     "--outcome", "note", "--note", "private note"])
+        self.assertEqual(result, code)
+        self.assertEqual(out.getvalue(), "")
+        stderr = err.getvalue()
+        self.assertIn("refused:", stderr)
+        self.assertNotIn("private note", stderr)
+        prefix = "record I/O failure: "
+        lines = [line.removeprefix(prefix) for line in stderr.splitlines() if line.startswith(prefix)]
+        self.assertEqual(len(lines), 1, stderr)
+        return json.loads(lines[0])
+
+    def assert_lock_timing(self, entry: dict) -> None:
+        self.assertTrue(entry["lock_acquired_at"])
+        self.assertGreaterEqual(entry["lock_wait_ms"], 0)
+        self.assertGreaterEqual(entry["lock_held_ms"], 0)
+        self.assertEqual(entry["lock_holder_pid"], os.getpid())
+
+    def test_record_reports_an_atomic_replace_failure_without_retry(self) -> None:
+        self.assertEqual(self.start().returncode, 0)
+        run_dir = self.only_run()
+        meta = run_dir / "meta.json"
+        before = meta.read_bytes()
+        failure = PermissionError("fixture access denied during replace")
+        failure.winerror = 5
+        with patch.object(agent_run.os, "replace", side_effect=failure) as replace:
+            entry = self.record(run_dir, 2)
+        replace.assert_called_once()
+        self.assertEqual((entry["operation"], entry["path"], entry["winerror"]), ("os.replace", str(meta), 5))
+        self.assert_lock_timing(entry)
+        self.assertFalse(entry["meta_replaced"])
+        self.assertEqual(meta.read_bytes(), before)
+
+    def test_record_reports_unlock_failure_after_the_replace(self) -> None:
+        self.assertEqual(self.start().returncode, 0)
+        run_dir = self.only_run()
+        failure = PermissionError("fixture lock cleanup failed")
+        failure.winerror = 32
+        if os.name == "nt":
+            import msvcrt
+            module, function, unlock = msvcrt, "locking", msvcrt.LK_UNLCK
+        else:
+            import fcntl
+            module, function, unlock = fcntl, "flock", fcntl.LOCK_UN
+        original = getattr(module, function)
+        calls = []
+
+        def unlock_failure(handle, operation, *args):
+            calls.append(operation)
+            if operation == unlock:
+                raise failure
+            return original(handle, operation, *args)
+
+        with patch.object(module, function, side_effect=unlock_failure):
+            entry = self.record(run_dir, 2)
+        self.assertEqual(calls.count(unlock), 1)
+        self.assertEqual((entry["operation"], entry["path"], entry["winerror"]),
+                         ("unlock", str(run_dir / ".lock"), 32))
+        self.assert_lock_timing(entry)
+        self.assertTrue(entry["meta_replaced"])
+        self.assertEqual([outcome["note"] for outcome in self.meta(run_dir)["outcomes"]], ["private note"])
+
+
+class BatchLauncherTest(Harness):
+    def test_start_preflight_checks_the_rendered_turn_before_any_record_or_window(self) -> None:
+        for cli, extension in (("codex", "cmd"), ("grok", "bat")):
+            with self.subTest(cli=cli):
+                self.runs = self.runs.with_name(f"{cli}%fixtures")
+                launcher = self.cwd / f"{cli}.{extension}"
+                launcher.write_text("@exit /b 0\n", encoding="ascii")
+                err = io.StringIO()
+                with (patch.dict(os.environ, self.env(DIALECT[cli])),
+                      patch.object(agent_run, "check", return_value={"ok": True, "version": "fixture"}) as preflight,
+                      patch.object(agent_run, "open_watch_window",
+                                   return_value={"opened": False, "reason": "fixture"}) as window,
+                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err)):
+                    result = agent_run.main(["start", cli, "--access", "read-only", "--cwd", str(self.cwd),
+                                             "--prompt-file", str(self.prompt), "--runs-dir", str(self.runs),
+                                             "--executable", str(launcher), "--window"])
+                self.assertEqual(result, 2, err.getvalue())
+                self.assertFalse(self.runs.exists())
+                self.assertIn("batch launcher arguments contain shell syntax", err.getvalue())
+                self.assertIn('--executable "C:\\path\\to\\cli.exe"', err.getvalue())
+                preflight.assert_not_called()
+                window.assert_not_called()
+
+    def test_open_checks_the_rendered_brief_pointer_before_running_preflight(self) -> None:
+        self.runs = self.runs.with_name("runs%fixtures")
+        launcher = self.cwd / "claude.bat"
+        launcher.write_text("@exit /b 0\n", encoding="ascii")
+        err = io.StringIO()
+        with (patch.dict(os.environ, self.env("claude")),
+              patch.object(agent_run, "check", return_value={"ok": True, "version": "fixture"}) as preflight,
+              patch.object(agent_run, "open_window") as window, contextlib.redirect_stderr(err)):
+            result = agent_run.main(["open", "claude", "--access", "read-only", "--cwd", str(self.cwd),
+                                     "--prompt-file", str(self.prompt), "--runs-dir", str(self.runs),
+                                     "--executable", str(launcher)])
+        self.assertEqual(result, 2, err.getvalue())
+        self.assertFalse(self.runs.exists())
+        self.assertIn("--executable", err.getvalue())
+        preflight.assert_not_called()
+        window.assert_not_called()
+
+    def test_resume_checks_saved_batch_launcher_before_opening_a_window(self) -> None:
+        self.assertEqual(self.start().returncode, 0)
+        run_dir = self.only_run()
+        launcher = self.cwd / "codex.cmd"
+        launcher.write_text("@exit /b 0\n", encoding="ascii")
+        meta = self.meta(run_dir)
+        meta["executable"] = [str(launcher)]
+        path = run_dir / "meta.json"
+        agent_run.write_json(path, meta)
+        before = path.read_bytes()
+        err = io.StringIO()
+        with (patch.dict(os.environ, self.env("codex")),
+              patch.object(agent_run, "open_watch_window",
+                           return_value={"opened": False, "reason": "fixture"}) as window,
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err)):
+            result = agent_run.main(["resume", run_dir.name, "--prompt-file", str(self.prompt),
+                                     "--runs-dir", str(self.runs), "--window"])
+        self.assertEqual(result, 2, err.getvalue())
+        self.assertEqual(path.read_bytes(), before)
+        window.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows PATH and PATHEXT")
+    def test_windows_prefers_a_direct_executable_over_an_earlier_batch_launcher(self) -> None:
+        shims, binaries = self.cwd / "shims", self.cwd / "bin"
+        shims.mkdir()
+        binaries.mkdir()
+        launcher = shims / "fixture-cli.cmd"
+        launcher.write_text("@exit /b 0\n", encoding="ascii")
+        direct = binaries / "fixture-cli.exe"
+        adapter = {"executable": "fixture-cli"}
+        env = {"PATH": os.pathsep.join(map(str, (shims, binaries))), "PATHEXT": ".CMD;.BAT;.EXE"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(agent_run.resolve_executable(adapter, None), [str(launcher.resolve())])
+            direct.touch()
+            self.assertEqual(agent_run.resolve_executable(adapter, None), [str(direct.resolve())])
+            self.assertEqual(agent_run.resolve_executable(adapter, str(launcher)), [str(launcher.resolve())])
+
+
 class DetachWatchTest(Harness):
     def detached(self, *args: str, cli: str = "pi", mode: str = "ok") -> subprocess.CompletedProcess:
         return self.run_script(*args, "--detach", "--runs-dir", str(self.runs), env={**self.env(DIALECT[cli], mode), "FAKE_CLI": cli})
@@ -910,6 +1059,28 @@ class DetachWatchTest(Harness):
                 self.assertIn(f"turn 1 failed · exit {exit_code}", out)
                 self.assertIn(f"error 错误: {reason}", out)
                 self.assertNotIn("fixture-secret", out)
+
+    def test_json_summaries_and_watch_share_safe_cli_errors(self) -> None:
+        for cli, mode, reason, raw in (
+            ("grok", "grok-execution-error", "Grok execution error", "fixture-secret"),
+            ("codex", "codex-error", "CLI error (see private run logs)", "fixture-private-value"),
+        ):
+            with self.subTest(cli=cli):
+                launch = self.start(cli, mode)
+                self.assertEqual(launch.returncode, 1)
+                info = json.loads(launch.stdout)
+                run_dir = Path(info["run_dir"])
+                self.assertIn(raw, self.meta(run_dir)["turns"][0]["error"])
+                for result in (launch, *(self.run_script(command, info["run_id"], "--runs-dir", str(self.runs))
+                                        for command in ("status", "wait"))):
+                    out = result.stdout.decode("utf-8")
+                    self.assertNotIn(raw, out)
+                    error = json.loads(out)["error"]
+                    self.assertIn(reason, error)
+                watched = self.run_script("watch", info["run_id"], "--runs-dir", str(self.runs))
+                self.assertEqual(watched.returncode, 1)
+                self.assertIn(f"error 错误: {error}", watched.stdout.decode("utf-8"))
+                self.assertNotIn(raw, watched.stdout.decode("utf-8"))
 
     def test_watch_of_a_successful_grok_turn_has_no_error_summary(self) -> None:
         info = json.loads(self.start("grok").stdout)
@@ -1220,6 +1391,58 @@ class InteractiveTest(Harness):
             agent_run.cmd_host(argparse.Namespace(run_id=run_dir.name, runs_dir=str(self.runs)))
         turn = self.meta(run_dir)["turns"][0]
         self.assertEqual((turn["state"], turn["closed_by"]), ("closed", "window"))
+
+    def test_interactive_closure_during_cancel_records_cancelled(self) -> None:
+        self.write_adapter(self.interactive_adapter())
+        environment = {**self.env("claude"), "FAKE_CLI": "claude"}
+        opened = {"opened": True, "via": "test", "reason": None}
+        with (patch.dict(os.environ, environment), patch.object(agent_run, "open_window", return_value=opened),
+              patch.object(agent_run, "DETACH_WAIT", 0), contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(agent_run.cmd_open(self.open_args()), 2)
+        run_dir = self.only_run()
+        callbacks = []
+        original = self.meta(run_dir)
+        for close_by in ("cli-exit", "window"):
+            with self.subTest(close_by=close_by):
+                agent_run.write_json(run_dir / "meta.json", original)
+                callbacks.clear()
+
+                class Cli:
+                    pid = 1
+
+                    def wait(self):
+                        agent_run.update_turn(run_dir, 1, state="cancelling")
+                        if close_by == "window":
+                            callbacks[0]("window")
+                        return 0
+
+                output = io.StringIO()
+                with (patch.object(agent_run, "on_window_close", side_effect=callbacks.append),
+                      patch.object(agent_run.signal, "signal"),
+                      patch.object(agent_run.subprocess, "Popen", return_value=Cli()),
+                      patch.object(agent_run.sys.stdin, "isatty", return_value=False), contextlib.redirect_stdout(output)):
+                    agent_run.cmd_host(argparse.Namespace(run_id=run_dir.name, runs_dir=str(self.runs)))
+                turn = self.meta(run_dir)["turns"][0]
+                self.assertEqual((turn["state"], turn["closed_by"]), ("cancelled", close_by))
+                self.assertIn("cancelled_at", turn)
+                self.assertIn("recorded as cancelled", output.getvalue())
+                result = self.run_script("wait", run_dir.name, "--runs-dir", str(self.runs))
+                self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_wait_fails_if_a_report_was_delivered_before_cancellation(self) -> None:
+        launch = self.start("claude")
+        run_dir = Path(json.loads(launch.stdout)["run_dir"])
+        meta = self.meta(run_dir)
+        meta["mode"] = "interactive"
+        meta["turns"][0].update(state="cancelling", reported_at=agent_run.now(), reported_marker="DONE")
+        agent_run.write_json(run_dir / "meta.json", meta)
+        follower = agent_run.TurnFollower(run_dir, 1, None, until_report=True)
+        with patch.object(agent_run, "process_status", return_value="owned"):
+            self.assertIsNone(follower.step(), "report delivery must not settle a pending cancellation")
+        agent_run.update_turn(run_dir, 1, state="cancelled", cancelled_at=agent_run.now())
+        result = self.run_script("wait", run_dir.name, "--runs-dir", str(self.runs))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["reported_marker"], "DONE")
 
     def test_a_cli_without_an_interactive_template_is_refused(self) -> None:
         result = self.run_script("open", "codex", "--cwd", str(self.cwd), "--prompt-file", str(self.prompt), "--access",
@@ -2209,6 +2432,67 @@ class ReliabilityContractTest(Harness):
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertNotEqual(self.meta(Path(info["run_dir"]))["adapter"].get("notes"), adapter["notes"])
 
+    def test_resume_refuses_legacy_workspace_write_when_the_adapter_dropped_it(self) -> None:
+        for cli in ("pi", "qwen"):
+            with self.subTest(cli=cli):
+                old = copy.deepcopy(BUNDLED[cli])
+                old["access"]["workspace-write"] = old["access"].pop("native-write")
+                self.write_adapter(old)
+                launch = self.start(cli, "ok", "workspace-write")
+                self.assertEqual(launch.returncode, 0, launch.stderr)
+                info = json.loads(launch.stdout)
+                run_dir = Path(info["run_dir"])
+                before = (run_dir / "meta.json").read_bytes()
+                calls = len(self.calls())
+                self.write_adapter(BUNDLED[cli])
+                refused = self.resume(info["run_id"], cli)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                err = refused.stderr.decode("utf-8", "replace")
+                self.assertIn("no longer offers workspace-write", err)
+                self.assertIn(f"agent_run.py start {cli} --cwd", err)
+                self.assertEqual((run_dir / "meta.json").read_bytes(), before)
+                self.assertEqual(len(self.calls()), calls)
+                status = json.loads(self.run_script("status", info["run_id"], "--runs-dir", str(self.runs)).stdout)
+                self.assertIn("no longer offers workspace-write", status["disabled_reason"])
+                self.assertNotIn("interactive_resume", status)
+
+    def test_resume_refuses_a_removed_contract_even_on_read_only(self) -> None:
+        self.write_adapter({**BUNDLED["claude"], "resume_contract": "policy-v1"})
+        launch = self.start("claude")
+        self.assertEqual(launch.returncode, 0, launch.stderr)
+        info = json.loads(launch.stdout)
+        run_dir = Path(info["run_dir"])
+        before = (run_dir / "meta.json").read_bytes()
+        self.write_adapter(BUNDLED["claude"])
+        refused = self.resume(info["run_id"], "claude")
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        err = refused.stderr.decode("utf-8", "replace")
+        self.assertIn("resume_contract", err)
+        self.assertIn("agent_run.py start claude --cwd", err)
+        self.assertEqual((run_dir / "meta.json").read_bytes(), before)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_resume_refuses_changed_workspace_write_settings_without_contract_markers(self) -> None:
+        result = self.start("claude", "ok", "workspace-write")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = json.loads(result.stdout)
+        current = copy.deepcopy(BUNDLED["claude"])
+        current["access"]["workspace-write"] = ["--permission-mode", "plan"]
+        self.write_adapter(current)
+        refused = self.resume(info["run_id"], "claude")
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn("workspace-write resume settings differ", refused.stderr.decode("utf-8", "replace"))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_unchanged_workspace_write_can_resume_without_contract_markers(self) -> None:
+        result = self.start("claude", "ok", "workspace-write")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = json.loads(result.stdout)
+        resumed = self.resume(info["run_id"], "claude")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertIn("acceptEdits", self.calls()[-1]["argv"])
+
     def test_resume_contract_shape_is_validated(self) -> None:
         for value in (None, "", " ", 1, "bad\0marker"):
             with self.subTest(value=value):
@@ -2232,6 +2516,22 @@ class ReliabilityContractTest(Harness):
         self.assertEqual(shown["start"][:2], [sys.executable, str(self.fake.resolve())])
         self.assertEqual(shown["resume"][:2], [sys.executable, str(self.fake.resolve())])
         self.assertFalse(self.log.exists())
+
+
+class CommandHelpTest(Harness):
+    def test_subcommand_help_explains_purpose_defaults_and_exit_codes(self) -> None:
+        for command in ("list", "show", "check", "start", "open", "resume", "watch", "wait", "runs",
+                        "_host", "_turn", "status", "cancel", "record"):
+            with self.subTest(command=command):
+                result = self.run_script(command, "--help")
+                self.assertEqual(result.returncode, 0)
+                out = result.stdout.decode("utf-8")
+                self.assertIn("Exit codes", out)
+                self.assertIn("RUMO_AGENT_RUNS_DIR", out)
+        out = self.run_script("runs", "--help").stdout.decode("utf-8")
+        self.assertIn("default 20", out)
+        out = self.run_script("start", "--help").stdout.decode("utf-8")
+        self.assertIn("CLI default", out)
 
 
 if __name__ == "__main__":

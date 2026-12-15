@@ -58,6 +58,16 @@ class DailyReportScriptTest(unittest.TestCase):
         self.assertIn("3.解决了第二个问题", content)
         self.assertEqual(content.count("第一个问题"), 1)
 
+    def test_append_preserves_versions_and_strips_list_markers(self) -> None:
+        day = "2026-08-27"
+        self.append(["1.2.3 release", "2.2.3 release", "1. task", "2) another task"], "thread-a", day)
+        self.append(["1.2.3 release", "2.2.3 release", "2) task", "Next item"], "thread-b", day)
+        report = self.reports / f"{day}-日报.txt"
+        self.assertEqual(
+            report.read_text(encoding="utf-8").splitlines(),
+            ["1.1.2.3 release", "2.2.2.3 release", "3.task", "4.another task", "5.Next item"],
+        )
+
     def test_next_date_uses_new_file(self) -> None:
         self.append(["完成了当天工作。"], "thread-a", "2026-08-28")
         self.assertTrue((self.reports / "2026-08-28-日报.txt").exists())
