@@ -2,7 +2,7 @@
 
 每个版本的完整说明见 [GitHub Releases](https://github.com/rumoii/rumo-engineering-skills/releases)。插件用户只在 `.claude-plugin/plugin.json` 的 `version` 提升后才会收到更新，所以每次发版都要提升版本号，并在这里补一节。
 
-## Unreleased
+## 1.3.0 - 2026-12-15
 
 - 修正前端探针和拓扑检查的说明。探针列出仓库路径、清单、源码目录和锁文件。拓扑检查在 SVG 里查每个 `mainFlow` 的 ID，在 Markdown 里查关系 ID。
 - 精简 `rumo-review` 和 `rumo-offline-delivery-audit` 的触发描述，合并前端、绘图、讲义、评审、项目配置和派活文档里重复的命令和检查清单。
