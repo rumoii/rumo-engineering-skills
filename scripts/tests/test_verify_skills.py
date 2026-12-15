@@ -84,6 +84,56 @@ class VerifySkillsTest(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_rejects_unquoted_chinese_in_description_and_body(self) -> None:
+        skill = self.repo_root / "skills" / "rumo-example" / "SKILL.md"
+        self.replace_description('"Use for 中文 prose."')
+        self.append_to_skill('Use "示例" and `例子` then 中文.\n“未闭合\n')
+        errors = validate_repository(self.repo_root)
+        self.assertEqual(errors, [
+            f"{skill}:{line}: Chinese text outside a quoted example" for line in (3, 9, 10)
+        ])
+
+    def test_checks_extra_block_description_and_text_after_fence(self) -> None:
+        skill = self.add_extra() / "SKILL.md"
+        skill.write_text(
+            "---\nname: rumo-optional\ndescription: >-\n  Use for “示例”\n  and 中文.\n"
+            "label: 中文\n---\n\n   ```text\n   示例\n   ```\n中文\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(validate_repository(self.repo_root), [
+            f"{skill}:{line}: Chinese text outside a quoted example" for line in (5, 12)
+        ])
+
+    def test_allows_quoted_chinese_and_reference_prose(self) -> None:
+        self.replace_description('Use for "任务", “复盘” or `报告`.')
+        self.append_to_skill('“甲” "乙" `丙` ``含`字符``\n```text\n示例\n第二行\n```\n')
+        reference = self.repo_root / "skills" / "rumo-example" / "reference.md"
+        reference.write_text("参考资料\n", encoding="utf-8")
+        self.assertEqual(validate_repository(self.repo_root), [])
+
+    def test_unclosed_backtick_fence_does_not_hide_prose(self) -> None:
+        self.append_to_skill("```text\n未闭合\n")
+        self.assert_error_contains("SKILL.md:10: Chinese text outside a quoted example")
+
+    def test_rejects_attribution_notes_in_skill_markdown(self) -> None:
+        skill = self.repo_root / "skills" / "rumo-example" / "SKILL.md"
+        self.append_to_skill("AdApTeD from a guide.\n")
+        reference = self.add_extra() / "references" / "notes.md"
+        reference.parent.mkdir()
+        reference.write_text(
+            "Inspired by A\nCredit to B\nCREDITS TO C\nCourtesy of D\n"
+            "原作者甲\n改编自乙\n参考自丙\n借鉴自丁\n", encoding="utf-8",
+        )
+        self.assertCountEqual(validate_repository(self.repo_root), [
+            f"{skill}:9: attribution note",
+            *(f"{reference}:{line}: attribution note" for line in range(1, 9)),
+        ])
+
+    def test_ignores_attribution_lookalikes_and_root_documents(self) -> None:
+        self.append_to_skill("Credit tokens, discredit to, and adapted inputs.\n")
+        (self.repo_root / "notes.md").write_text("Inspired by a guide.\n", encoding="utf-8")
+        self.assertEqual(validate_repository(self.repo_root), [])
+
     def test_rejects_unquoted_values_that_are_not_yaml_plain_scalars(self) -> None:
         cases = {
             "Use when testing: a colon followed by a space.": "contains ': '",

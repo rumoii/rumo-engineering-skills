@@ -35,14 +35,7 @@ Layout rules:
 - Keep node text short; use `<br/>` for at most 2–4 lines.
 - Use decision diamonds for yes/no and boxes for actions.
 - Use product-facing names on nodes rather than internal aliases.
-- Apply the semantic classes:
-
-```text
-passStyle    fill:#e8f8ef stroke:#2f9e62 color:#14532d   # pass / success
-failStyle    fill:#fdecec stroke:#d45454 color:#7f1d1d   # fail / reject
-engineStyle  fill:#e8f1ff stroke:#3b82f6 color:#1e3a8a   # external engine or tool
-compareStyle fill:#fff7e6 stroke:#d97706 color:#7c2d12   # verification / comparison rule
-```
+- Apply the four semantic classes in [mermaid-style.md](mermaid-style.md) used by the [preview template](../templates/flow-preview.html).
 
 ## 3. Preview HTML
 

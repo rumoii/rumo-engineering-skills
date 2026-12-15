@@ -25,4 +25,4 @@ An established design system or adjacent page always outranks the defaults in `d
 - Temporary renders and screenshots for self-checking are expected. Keep evidence capture local; persisting, committing, uploading, or publishing it is a separate action that needs explicit approval.
 - A successful build does not prove proxy, authentication, or browser behavior; report which of those were actually exercised.
 
-Run `scripts/probe_frontend_ui.py --repo <path>` for a read-only inventory of manifests, source roots, and likely component libraries.
+Run `scripts/probe_frontend_ui.py --repo <path>` to list `repo`, `manifests`, `source_roots`, and `lockfiles` (read-only).

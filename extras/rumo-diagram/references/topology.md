@@ -65,12 +65,6 @@ node <skill-dir>/scripts/render-svg-png.mjs --svg <base>-<view-id>.svg --out <ba
 
 Read [artifact-and-validation.md](artifact-and-validation.md) before delivery.
 
-```text
-node <skill-dir>/scripts/check-topology-artifacts.mjs --model <json> --out-dir <dir> --base <name> [--require-png] [--view <id>]
-node <skill-dir>/scripts/check-svg-geometry.mjs --model <json> --out-dir <dir> --base <name> [--view <id>]
-node <skill-dir>/scripts/check-topology-readability.mjs --model <json> --out-dir <dir> --base <name> [--view <id>]
-```
-
 Run model and artifact checks, geometry checks, readability checks, fixed-size PNG rendering, then browser review. Record fit percentage and effective text sizes for every view. At 25%, 50%, 100%, and Fit, inspect tabs, zoom, pan, exports, text bounds, routing, console output, and failed requests.
 
 Overview readability violations are blocking. This includes an incomplete branch, a path ending at an executor instead of a business outcome, a false current/planned selection claim, semantic roles collapsed into one rectangle style, utilization below 55%, sparse containers, and large empty bands. Any non-context placement without a connection fails in overview and detail views. In details, route limits remain blocking for declared main paths and explicit warnings for supporting connectors. Split or simplify before weakening any gate.

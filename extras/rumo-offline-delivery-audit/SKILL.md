@@ -1,6 +1,6 @@
 ---
 name: rumo-offline-delivery-audit
-description: Use when building, reviewing, or accepting an offline delivery package, deployment archive, image bundle, or field-installation kit. Verify artifact integrity, dependency closure, source provenance, installer and rollback behavior, embedded documentation, and the exact distinction between source checks, package checks, isolated installation, and real target acceptance. Do not use for bounded online deployment to an existing environment.
+description: Use when building, reviewing, or accepting an offline delivery package, deployment archive, image bundle, or field-installation kit. Keep source, package, isolated install, and field evidence separate. Do not use for bounded online deployment to an existing environment.
 ---
 
 # Rumo Offline Delivery Audit

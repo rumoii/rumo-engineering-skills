@@ -86,10 +86,6 @@ python <skill-dir>/scripts/agent_run.py start <cli> --cwd <isolated-dir> --promp
 python <skill-dir>/scripts/agent_run.py resume <run-id> --prompt-file <follow-up.md>
 python <skill-dir>/scripts/agent_run.py start <cli> ... [--detach] [--no-window]
 python <skill-dir>/scripts/agent_run.py open <cli> --cwd <dir> --prompt-file <brief.md> --access <level> [--model <id>] [--report <absolute-report-path> --marker <text> [--marker <text> ...]]
-python <skill-dir>/scripts/agent_run.py watch [<run-id> [--turn <n>]] [--hold]
-python <skill-dir>/scripts/agent_run.py wait <run-id> [--turn <n>]
-python <skill-dir>/scripts/agent_run.py runs [--active]
-python <skill-dir>/scripts/agent_run.py status <run-id>
 python <skill-dir>/scripts/agent_run.py cancel <run-id>
 python <skill-dir>/scripts/agent_run.py record <run-id> --outcome accepted|rejected|transferred|note --note "<text>"
 ```

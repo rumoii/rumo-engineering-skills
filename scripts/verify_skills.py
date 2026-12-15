@@ -26,6 +26,19 @@ MARKDOWN_FENCED_CODE_RE = re.compile(
     r"^ {0,3}((`|~)\2{2,})[^\n]*\n.*?(?:^ {0,3}\1\2*[ \t]*$|\Z)", re.MULTILINE | re.DOTALL,
 )
 MARKDOWN_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+# Only paired backticks quote an example. Link scanning also skips tildes and unclosed fences.
+BACKTICK_FENCE_RE = re.compile(
+    r"^ {0,3}(`{3,})[^`\n]*\n.*?^ {0,3}\1`*[ \t]*$", re.MULTILINE | re.DOTALL,
+)
+QUOTED_EXAMPLE_RE = re.compile(MARKDOWN_CODE_SPAN_RE.pattern + r'|"[^"\n]*"|“[^”\n]*”')
+CJK_RE = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
+    r"\U00020000-\U0002fa1f\U00030000-\U000323af]"
+)
+ATTRIBUTION_RE = re.compile(
+    r"\b(?:adapted\s+from|inspired\s+by|credits?\s+to|courtesy\s+of)\b"
+    r"|原作者|改编自|参考自|借鉴自", re.IGNORECASE,
+)
 README_SKILL_RE = re.compile(r"^[-|]\s*`(rumo-[a-z0-9-]+)`(?:\s*\||:)", re.MULTILINE)
 OPENAI_INTERFACE_FIELD_RE = re.compile(r"^([ \t]*)(display_name|short_description|default_prompt):[ \t]*(.*)$")
 OPENAI_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -134,6 +147,14 @@ def plain_scalar_problem(value: str) -> str:
     return ""
 
 
+def validate_skill_text(path: Path, lines: list[str], start: int, errors: list[str]) -> None:
+    """Check a description or body without losing its source line numbers."""
+    text = BACKTICK_FENCE_RE.sub(lambda m: "\n" * m[0].count("\n"), "\n".join(lines))
+    for number, line in enumerate(text.splitlines(), start):
+        if CJK_RE.search(QUOTED_EXAMPLE_RE.sub("", line)):
+            errors.append(f"{path}:{number}: Chinese text outside a quoted example")
+
+
 def parse_frontmatter(path: Path, text: str, errors: list[str]) -> dict[str, str]:
     """Parse the scalar fields used by repository skill frontmatter."""
     lines = text.splitlines()
@@ -167,6 +188,8 @@ def parse_frontmatter(path: Path, text: str, errors: list[str]) -> dict[str, str
                 block.append(lines[index].strip())
                 index += 1
             fields[key] = " ".join(part for part in block if part)
+            if key == "description":
+                validate_skill_text(path, block, index - len(block) + 1, errors)
             continue
 
         if len(raw_value) >= 2 and raw_value[0] == raw_value[-1] and raw_value[0] in "\"'":
@@ -176,10 +199,13 @@ def parse_frontmatter(path: Path, text: str, errors: list[str]) -> dict[str, str
             if problem:
                 errors.append(f"{path}:{index + 1}: unquoted {key} {problem}; quote the value or reword it")
         fields[key] = raw_value
+        if key == "description":
+            validate_skill_text(path, [raw_value], index + 1, errors)
         index += 1
 
     if closing_index + 1 >= len(lines) or lines[closing_index + 1] != "":
         errors.append(f"{path}: add one blank line after frontmatter")
+    validate_skill_text(path, lines[closing_index + 1:], closing_index + 2, errors)
     return fields
 
 
@@ -244,13 +270,20 @@ def markdown_link_targets(text: str) -> list[str]:
     return targets
 
 
-def validate_markdown_links(repo_root: Path, markdown_files: list[Path], errors: list[str]) -> None:
-    """Check relative links in repository Markdown files."""
+def validate_markdown(repo_root: Path, markdown_files: list[Path], errors: list[str]) -> None:
+    """Check repository links and attribution notes in skill Markdown."""
     for path in markdown_files:
+        in_skills = path.relative_to(repo_root).parts[0] in SKILL_ROOTS
         try:
             text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
+        except (OSError, UnicodeError) as exc:
+            if in_skills:
+                errors.append(f"{path}: cannot read skill Markdown: {exc}")
             continue
+        if in_skills:
+            for number, line in enumerate(text.splitlines(), 1):
+                if ATTRIBUTION_RE.search(line):
+                    errors.append(f"{path}:{number}: attribution note")
         for target in markdown_link_targets(text):
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]
@@ -474,7 +507,7 @@ def validate_repository(
     for root_name in SKILL_ROOTS:
         if (repo_root / root_name).is_dir():
             markdown_files.extend(iter_skill_markdown(repo_root / root_name))
-    validate_markdown_links(repo_root, markdown_files, errors)
+    validate_markdown(repo_root, markdown_files, errors)
 
     validate_json_files(candidate_files, errors)
     validate_plugin_version(repo_root, errors)

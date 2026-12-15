@@ -40,8 +40,8 @@ Which rule above a machine check enforces. When a rule marked "none" or "partial
 | Description changes get a real-client trigger run | none (`CONTRIBUTING.md` acceptance) |
 | No credentials or private keys committed | `verify_skills.py` credential-file and key/token patterns |
 | Explicit stop conditions | Reviewed through actual use and `rumo-reflect`; only irreversible or unauthorized actions qualify for wording pins |
-| No attribution notes; no license files in skills | license files: `verify_skills.py`; attribution: none |
+| No attribution notes; no license files in skills | `verify_skills.py` checks license files and common English and Chinese attribution phrases in skill Markdown (partial) |
 | A default skill never links to an extra | `verify_skills.py` link check (partial: relative inline links, including angle-bracket destinations, and full or collapsed reference links with local definitions) |
 | `display_name` English, `short_description` Chinese | `verify_skills.py` metadata check (heuristic: ASCII letters, and at least one CJK character) |
-| `SKILL.md` description and body in English | none |
+| `SKILL.md` description and body in English | `verify_skills.py` flags CJK text outside straight or curly double quotes, inline backticks, or backtick fences (partial) |
 | Rules guarding irreversible or unauthorized actions | Selected sentences in `scripts/tests/test_skill_rules.py`; new rules are unpinned by default |

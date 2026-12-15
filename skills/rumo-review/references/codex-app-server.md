@@ -38,13 +38,7 @@ Windows PowerShell:
 py -3 <skill-dir>\scripts\app_server_review.py --cwd "$PWD" --target uncommittedChanges --json
 ```
 
-Target examples:
-
-```bash
-python3 <skill-dir>/scripts/app_server_review.py --cwd "$PWD" --target baseBranch --branch origin/main --json
-python3 <skill-dir>/scripts/app_server_review.py --cwd "$PWD" --target commit --sha 1234567deadbeef --json
-python3 <skill-dir>/scripts/app_server_review.py --cwd "$PWD" --target custom --instructions "Review this fix for auth bypass regressions" --json
-```
+See `--help` for baseBranch, commit, and custom targets.
 
 Do not let the script apply fixes. The script is the review sensor; the calling agent remains responsible for code edits, tests, and the loop decision.
 
@@ -54,18 +48,6 @@ Script regression tests:
 python3 <skill-dir>/scripts/test_app_server_review.py
 ```
 
-App Server request shape:
-
-```json
-{
-  "method": "review/start",
-  "id": 40,
-  "params": {
-    "threadId": "<thread-id>",
-    "delivery": "inline",
-    "target": { "type": "uncommittedChanges" }
-  }
-}
-```
+See `review/start` and `build_target()` in `scripts/app_server_review.py` for the request shape.
 
 For detached review, use `"delivery": "detached"` and follow `reviewThreadId` in the response. A detached review is useful when the main thread is already busy or when the client wants a separate review transcript.

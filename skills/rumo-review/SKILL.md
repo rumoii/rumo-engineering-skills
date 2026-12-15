@@ -1,6 +1,6 @@
 ---
 name: rumo-review
-description: Use for a read-only code review of uncommitted changes, a branch diff, or a commit; named-scope implementation audits; multi-model code review panels or code second opinions through agent CLIs ("多模型评审"); an explicitly requested review-fix-repeat loop until no blocking findings remain; an explicitly requested simplification audit; or addressing review feedback from someone else. Report correctness, security, lifecycle, compatibility, operations, and test risks with file-and-line evidence. For delegating research, design, or open-ended product evaluation, use rumo-agent-collaboration. Do not use for pre-handoff checks; use rumo-verify instead.
+description: Use for a read-only code review of uncommitted changes, a branch diff, or a commit; named-scope implementation audits; multi-model code review panels or code second opinions through agent CLIs ("多模型评审"); an explicitly requested review-fix-repeat loop until no blocking findings remain; an explicitly requested simplification audit; or addressing review feedback from someone else. For delegating research, design, or open-ended product evaluation, use rumo-agent-collaboration. Do not use for pre-handoff checks; use rumo-verify instead.
 ---
 
 # Rumo Review

@@ -27,13 +27,7 @@ Teams may place the same profile directory in a private checkout when they need 
 
 ## Resolution
 
-Run `scripts/resolve_profile.py` from this skill directory. The resolver checks, in order:
-
-1. `--profiles-root`.
-2. `RUMO_SKILL_PROFILES_REPO`.
-3. The profiles repository persisted by the installer in `$HOME/.rumo-engineering-skills/config.json`.
-4. A sibling `rumo-skill-profiles` checkout next to the skills repository.
-5. `$HOME/.rumo-skill-profiles`.
+Run `scripts/resolve_profile.py` from this skill. See `--help` for precedence and `profiles_root()` for standard locations.
 
 Select a profile with `--profile`, `RUMO_PROJECT_PROFILE`, or a unique match against the current Git repository name or `origin` URL, declared in `project.json` as `match.repository_names`, `match.remote_contains`, or `repositories[].name` (see [templates/README.md](templates/README.md)). Never guess when multiple profiles match.
 

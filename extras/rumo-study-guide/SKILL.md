@@ -70,7 +70,6 @@ Resolve bundled `scripts/...` paths from this installed skill directory; run bui
    on the built file, where `--root` is the source repository; require references unless the material truly contains none.
 4. `node scripts/check_render.mjs <guide.html> --out <dir>` on the final file.
 Look at the saved screenshots against the design plan: no large empty areas on a wide screen, every figure beside the text it explains, figures legible in both themes.
-It checks widths/themes, errors, anchors, ids, external requests, initialization, expanded narrow layout, no-JS content, blocked storage, dark print colors, and source-switch persistence when links exist.
 If Playwright is absent, report exit 2; obtain approval before any installation.
 Cold read: give a fresh agent that has not seen the sources only the page text and the reader profile.
 It reads as that reader and lists every sentence it cannot follow, every term not yet explained, and every place that needs a picture; revise, and repeat with another fresh agent until the list is empty or after three rounds, then give the user what remains.

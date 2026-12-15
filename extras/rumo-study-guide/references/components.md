@@ -191,10 +191,8 @@ Paths outside root, missing files, non-positive-integer lines, or `data-p` on
 anything except an anchor exit 1 without writing the guide. Success prints
 `ok: N links`. The linker does not check line contents; run the verifier next.
 
-Two common href templates are `vscode://file/{abs}:{line}` (the default for
-local code) and `https://host/owner/repo/blob/{commit}/{path}#L{line}` (web).
-Available placeholders are `{abs}`, `{path}` (expanded relative path), `{line}`,
-and `{commit}`; using `{commit}` requires `--commit` or exits 1 without writing.
+See `scripts/link_refs.py --help` for templates and fields. `{path}` is the expanded relative path.
+Using `{commit}` without `--commit` exits 1 without writing.
 Choose a fixed commit, not a moving branch. For readers without local code,
 make the web URL the default href as well as the optional web target:
 
@@ -241,19 +239,11 @@ extension exits 1; never replace that failure with invented output. Inspect code
 before running and observe the skill body's installation/external-service gate.
 
 For final page checks, run `node scripts/check_render.mjs <guide.html> [--out <dir>]`.
-It checks 1366/390 widths in both themes for overflow, page/console errors,
-broken internal anchors, duplicate ids, and external requests. It also checks:
-
-- The `html.js` initialization marker.
-- All details expanded at 390 pixels without horizontal overflow.
-- No-JavaScript body text and nonempty answers, with the same answer count.
-- Initialization and a theme save while storage reads and writes throw.
-- White print backgrounds and dark text on the body and first answer under
-  manual and system dark themes. Transparent layers are composited over their
-  ancestors and white paper; relative sRGB luminance must equal white for the
-  background and be no greater than `#555` for text.
-- Cursor source links and the selected value/href retained after reload.
-  Pages without `a[data-abs]` explicitly report this check as skipped.
+Read the JSON for viewport, theme, print, storage, no-JS, answer, and source-link checks, including skips.
+Review both themes at 1366/390 px for overflow, errors, broken anchors, duplicate IDs, and external requests.
+Check expanded details at 390 px, initialization and theme saving with storage blocked, and visible text with the same number of nonempty answers without JS.
+For both dark modes, `printColors()` requires a white background and text at most as bright as `#555` after compositing.
+Check Cursor links and selection after reload. Report this check as skipped without `a[data-abs]`.
 
 JSON reports each interaction separately. PASS/FAIL corresponds to exit 0/1;
 missing Playwright exits 2. Normal Node
