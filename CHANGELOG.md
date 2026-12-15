@@ -15,7 +15,7 @@
 - 评审脚本 `app_server_review.py`：
   - app-server 进程在评审结束前退出时，报“进程已退出”并给出退出码和日志位置，不再误报超时；`--json` 下所有失败（包括找不到启动器、参数错误）都在 stdout 输出 JSON。
   - 有的发现带 `[P3]` 时，其他行里没被否定的 critical、blocking 等严重措辞仍判为阻断。
-  - `--sandbox read-only` 成为完整支持的路径：要求不审批，并且 app-server 确认了只读沙箱和这项审批策略才开始评审。默认仍是 `workspace-write`。
+  - 默认沙箱改为只读：要求不审批，并且 app-server 确认了只读沙箱和这项审批策略才开始评审（2026-12-14 在 Windows 上用 Codex 实测评审提交和未提交改动都正常）。本地 Git 或 shell 包装器在只读下跑不起来时，用 `--sandbox workspace-write`。
 - `rumo-project-profile`：凭据字段检查认得 `apiKey`、`accessToken`、`client-secret` 等写法，数字、对象、列表值也拦；解析器不会把它们打印出来。
 - 扩展脚本：`remote_memory_inspection.py` 在 Windows 上也按 LF 换行把脚本发给远程 `sh -s`；`daily_report.py` 去编号时不再吃掉版本号（`1.2.3 release` 保持原样）。
 - 安装器卸载时找不到基线辅助脚本：照常移除技能链接，最后一行写明哪些文件里的基线块要手动删除，并以非零退出。

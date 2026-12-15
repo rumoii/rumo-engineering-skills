@@ -25,6 +25,8 @@ app_server_review = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = app_server_review
 SPEC.loader.exec_module(app_server_review)
 
+READ_ONLY_CONFIRMED = {"sandbox": {"type": "readOnly"}, "approvalPolicy": "never"}
+
 
 def turn(turn_id: str, status: str, items: list[dict]) -> dict:
     return {
@@ -183,7 +185,7 @@ class LaneLaunchTest(unittest.TestCase):
         item = {"id": "item-1", "type": "exitedReviewMode", "review": review}
         replies = {
             "initialize": {},
-            "thread/start": {"thread": {"id": "thread-1"}},
+            "thread/start": {"thread": {"id": "thread-1"}, **READ_ONLY_CONFIRMED},
             "review/start": {"turn": {"id": "review-turn"}},
             "thread/read": thread_response(turn("review-turn", "completed", [item])),
             "thread/archive": {},
@@ -216,7 +218,7 @@ class LaneLaunchTest(unittest.TestCase):
         client = Mock()
         client.stderr_lines = []
         replies = {
-            "thread/start": {"thread": {"id": "thread-1"}, **(thread_policy or {})},
+            "thread/start": {"thread": {"id": "thread-1"}, **(READ_ONLY_CONFIRMED if thread_policy is None else thread_policy)},
             "review/start": {"turn": {"id": "turn-1"}},
         }
         client.request.side_effect = lambda method, params=None: replies.get(method, {})
@@ -241,7 +243,7 @@ class LaneLaunchTest(unittest.TestCase):
                     start = next(call.args[1] for call in client.request.call_args_list if call.args[0] == "thread/start")
                     self.assertEqual(start["model"], "named-model")
                     self.assertEqual(start["config"], {"model_reasoning_effort": "high"})
-                    self.assertEqual(start["sandbox"], "workspace-write")
+                    self.assertEqual(start["sandbox"], "read-only")
                     self.assertEqual(start["approvalPolicy"], "never")
                     self.assertTrue(any(call.args[0] == "review/start" for call in client.request.call_args_list))
 
@@ -252,19 +254,28 @@ class LaneLaunchTest(unittest.TestCase):
         start = next(call.args[1] for call in client.request.call_args_list if call.args[0] == "thread/start")
         self.assertNotIn("config", start)
 
-    def test_read_only_requests_the_same_policy_with_a_different_sandbox(self) -> None:
+    def test_workspace_write_requests_the_same_policy_with_a_different_sandbox(self) -> None:
         default_code, _, default_client = self.invoke([])
         code, _, client = self.invoke(
-            ["--sandbox", "read-only"],
-            thread_policy={"sandbox": {"type": "readOnly"}, "approvalPolicy": "never"},
+            ["--sandbox", "workspace-write"],
+            thread_policy={"sandbox": {"type": "workspaceWrite"}, "approvalPolicy": "never"},
         )
         default = next(call.args[1] for call in default_client.request.call_args_list if call.args[0] == "thread/start")
         start = next(call.args[1] for call in client.request.call_args_list if call.args[0] == "thread/start")
         self.assertEqual((default_code, code), (0, 0))
-        self.assertEqual(default["sandbox"], "workspace-write")
-        self.assertEqual(start, {**default, "sandbox": "read-only", "approvalPolicy": "never"})
+        self.assertEqual(default["sandbox"], "read-only")
+        self.assertEqual(start, {**default, "sandbox": "workspace-write"})
         self.assertEqual(default["approvalPolicy"], "never")
         self.assertIn("review/start", [call.args[0] for call in client.request.call_args_list])
+
+    def test_default_sandbox_is_read_only_and_requires_confirmation(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            code, _, client = self.invoke([], thread_policy={})
+        start = next(call.args[1] for call in client.request.call_args_list if call.args[0] == "thread/start")
+        self.assertEqual(start["sandbox"], "read-only")
+        self.assertEqual(code, 1)
+        self.assertIn("read-only sandbox with approvalPolicy=never", stderr.getvalue())
+        self.assertNotIn("review/start", [call.args[0] for call in client.request.call_args_list])
 
     def test_read_only_refuses_to_review_without_confirmed_policy(self) -> None:
         for thread_policy in (
@@ -293,7 +304,7 @@ class OfflineReviewCliTest(unittest.TestCase):
             "import json, sys\n"
             f"exit_on = {exit_on!r}\n"
             "replies = {\n"
-            "    'thread/start': {'thread': {'id': 'thread-1'}},\n"
+            "    'thread/start': {'thread': {'id': 'thread-1'}, 'sandbox': {'type': 'readOnly'}, 'approvalPolicy': 'never'},\n"
             "    'review/start': {'turn': {'id': 'review-turn'}},\n"
             "}\n"
             "for line in sys.stdin:\n"
@@ -370,7 +381,7 @@ class OfflineReviewCliTest(unittest.TestCase):
             result = self.run_cli(Path(directory), "--help")
         self.assertEqual(result.returncode, 0, result.stderr)
         help_text = " ".join(result.stdout.split())
-        for phrase in ("default: uncommittedChanges", "default: inline", "default: workspace-write", "Exit codes"):
+        for phrase in ("default: uncommittedChanges", "default: inline", "default: read-only", "Exit codes"):
             self.assertIn(phrase, help_text)
 
 

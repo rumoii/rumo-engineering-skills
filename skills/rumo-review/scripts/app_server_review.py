@@ -574,8 +574,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--sandbox",
         choices=["read-only", "workspace-write", "danger-full-access"],
-        default="workspace-write",
-        help="Sandbox mode (default: %(default)s). Read-only requires the server to confirm read-only access and no approvals.",
+        default="read-only",
+        help="Sandbox mode (default: %(default)s). Read-only requires the server to confirm read-only access and no approvals; "
+        "use workspace-write when a local Git or shell wrapper cannot run read-only.",
     )
     parser.add_argument("--timeout", type=float, default=2700.0, help="Overall review wait timeout in seconds (default: %(default)s).")
     parser.add_argument(
